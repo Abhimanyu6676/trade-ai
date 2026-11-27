@@ -39,7 +39,7 @@ PPO artifacts must all be retrained before prediction resumes.
 
 ## Training selectors
 
-`train_master_helper.py` supports these model and download flags:
+`train_master_multiThread_helper.py` supports these model and download flags:
 `--long_lgb`, `--long_gru`, `--short_lgb`, `--short_gru`, `--meta_ensemble`,
 `--download`, and `--all`. In an interactive terminal, the CLI opens a
 multi-option selector after the execution mode is chosen; any model flags

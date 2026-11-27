@@ -160,7 +160,7 @@ logger instead of creating module-specific loggers. Python's
   accept `--single-thread` or `--multi-thread`, defaulting to multi-thread when
   neither is supplied. `training/train_master_multiThread.py` loads the
   repository environment, parses model flags with
-  `training/train_master_helper.py`, stores long and short model selections in
+  `training/train_master_multiThread_helper.py`, stores long and short model selections in
   separate typed tuples, and coordinates selected stages in tmux worker
   sessions. In an interactive terminal, the training selector always opens and
   preselects explicit flags for confirmation; non-interactive invocations use
@@ -260,7 +260,7 @@ logger instead of creating module-specific loggers. Python's
 - `src/trade_ai/model/training/train_master.py`: execution-mode selector and
   runner launcher; `train_master_singleThread.py` and
   `train_master_multiThread.py`: sequential and tmux-based training runners;
-  `train_master_helper.py`: mode and model option selection;
+  `train_master_multiThread_helper.py`: mode and model option selection;
   `train_master_process.py`: tmux worker lifecycle.
 - `src/trade_ai/model/training/trading_env.py`: PPO observation contract and
   historical simulator.

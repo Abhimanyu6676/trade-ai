@@ -87,7 +87,7 @@ trade-ai/
     │       ├── train_master.py       # Training mode selector
     │       ├── train_master_multiThread.py  # tmux training coordinator
     │       ├── train_master_singleThread.py # Sequential training coordinator
-    │       ├── train_master_helper.py # Shared training option selection
+    │       ├── train_master_multiThread_helper.py # Shared training option selection
     │       ├── train_master_process.py # tmux worker lifecycle
     │       └── training.md           # Training lifecycle and commands
     ├── indicator/                   # Technical indicator implementations
