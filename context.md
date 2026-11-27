@@ -156,23 +156,30 @@ logger instead of creating module-specific loggers. Python's
   are not cached, and successful history caches are not automatically refreshed.
 - `training/train_master.py` loads the repository environment, parses model
   flags with `training/train_master_helper.py`, stores long and short model
-  selections in separate typed tuples, and runs selected downloads and training
-  stages synchronously in the CLI process. In an interactive terminal, the
-  selector always opens and preselects any explicit flags for confirmation;
-  non-interactive invocations use explicit flags directly. Canceling or
-  confirming an empty selection exits without training. The trainer registry
-  rejects duplicate registrations and is checked for all four base models at
-  CLI initialization. Selected long specialists run before short specialists;
-  LightGBM runs before GRU within each direction. Stage failures are logged;
-  peer specialists continue, and PPO is skipped if any selected base stage fails.
-  `--all` downloads missing history, trains all four specialists, then trains
-  PPO.
-  It runs independently on the training VPS and does not load the inference
-  model manager or back up, unload, or reload model artifacts. Trainer modules
-  manage their own artifact writes; deploy results to the inference VPS and
-  restart or reload that service separately. The CLI leaves CPU affinity and
-  thread counts at library defaults; use tmux to keep the terminal session
-  alive while detached. See `model/training/training.md` for command details.
+  selections in separate typed tuples, and coordinates selected stages in tmux
+  worker sessions. In an interactive terminal, the selector always opens and
+  preselects explicit flags for confirmation; non-interactive invocations use
+  explicit flags directly. Canceling or confirming an empty selection exits
+  without training. The trainer registry rejects duplicate registrations and is
+  checked for all four base models at CLI initialization. If selected, download
+  runs first in its own session; partial ticker failures warn and training
+  continues with available data. Selected long and short groups then run
+  concurrently in separate sessions, with LightGBM before GRU within each
+  group. Peer specialists continue after failures. PPO runs in its own session
+  after the base groups complete, and is skipped if any selected base stage
+  fails. Download-only commands return failure when any ticker download fails.
+  Each session writes a separate log and status file under
+  `.run_cache/training-logs/<run-id>/`; the parent waits for and reports worker
+  results. `--all` downloads missing history, trains both directions
+  concurrently, then trains PPO. It runs independently on the training VPS and
+  does not load the inference model manager or back up, unload, or reload model
+  artifacts. Trainer modules manage their own artifact writes; deploy results to
+  the inference VPS and restart or reload that service separately. The CLI
+  leaves CPU affinity and thread counts at library defaults. See
+  `model/training/training.md` for command details. The copied
+  `training/train_master_singleThread.py` entry point retains the original
+  sequential stage runner and accepts the same training flags without launching
+  worker tmux sessions; its ML libraries may still use internal CPU threads.
 - `training/util.py` provides chunked downloads, missing-cache prefetching,
   CSV-only loading, shared ticker feature/label preparation, chronological row
   bounds, and PPO market metadata for training data.

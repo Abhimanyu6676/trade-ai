@@ -66,20 +66,42 @@ uv run python -m trade_ai.model.training.train_master --meta_ensemble
 
 ## Training execution
 
-`train_master.py` runs every selected stage synchronously in the current
-process. It does not initialize the inference model manager, back up or unload
-loaded models, or reload artifacts afterward. Trainer modules manage their own
-artifact writes and validation. This command is intended to run independently
-on the training VPS; deploy its resulting artifacts to the inference VPS and
-restart or reload that service separately.
+`train_master.py` is the parallel parent coordinator. It runs selected stages in separate
+detached tmux sessions, each with its own log and exit-status file under
+`.run_cache/training-logs/<run-id>/`. A worker command dispatches to the existing
+download, direction-group, or PPO stage function. Logs are also piped through
+`tee` into the tmux pane, so they remain available after the worker exits.
 
-The runner executes selected long specialists before selected short specialists,
-and runs LightGBM before GRU within each direction. If a selected specialist
-fails, the runner still attempts the other selected specialists. PPO runs after
-selected base models and is skipped if any of those base stages fail. The CLI
-does not create detached processes; use tmux to keep the terminal session running
-after you detach. It does not set CPU affinity or thread limits, so LightGBM,
+The coordinator waits for the optional download session before training starts.
+Partial ticker-download failures retain the existing behavior: training proceeds
+with available data, while a download-only request returns failure if any ticker
+download fails. Selected long and short direction sessions then start together;
+within each session, LightGBM runs before GRU, and peer model failures do not
+skip other selected specialists. After both directions finish, PPO starts only
+when selected base stages succeeded. A PPO-only request starts its session
+without base-training sessions. The coordinator returns failure if any required
+training stage fails.
+
+Each run prints its tmux session name, attach command, graceful stop command,
+and log path. From a regular shell, attach with `tmux attach -t <session>`; from
+another tmux session, switch with `tmux switch-client -t <session>`. Detach with
+`Ctrl+B`, then `D`. Stop a worker with `tmux send-keys -t <session> C-c`; the
+coordinator records the nonzero worker status and continues collecting results
+from its peers. Run the coordinator inside its own tmux session if it must keep
+waiting after your SSH connection closes. Install tmux on the training host
+before starting this CLI. It does not set CPU affinity or thread limits, so LightGBM,
 PyTorch, and other libraries use their own defaults.
+
+The CLI does not initialize the inference model manager, back up or unload
+loaded models, or reload artifacts afterward. Trainer modules manage their own
+artifact writes and validation. Run it independently on the training VPS;
+deploy resulting artifacts to the inference VPS and restart or reload that
+service separately.
+For sequential execution without per-stage tmux sessions, use
+`train_master_singleThread.py` with the same selection flags. It runs download,
+the long direction, the short direction, and PPO in order in the CLI process.
+“Sequential” describes stage scheduling; LightGBM and PyTorch may still use
+their configured internal CPU threads.
 Each base model must have exactly one registered trainer; duplicate registrations
 and missing model handlers fail during CLI initialization. Stage failures are
 logged and returned as unsuccessful results; stages that return normally log
@@ -201,21 +223,33 @@ in the policy manifest. After a base model changes, the existing PPO policy
 will not load until PPO is retrained against those exact base files. The
 training CLI does not back up the previous policy.
 
-When `--meta_ensemble` is selected, PPO trains in the same process after
+When `--meta_ensemble` is selected, PPO trains in its own tmux session after
 selected base stages succeed. A PPO-only request uses current OOS predictions
 from all four specialists.
 
 ## Launching training
 
-From the repository root, start a tmux session and run the selected command:
+From the repository root, start a coordinator tmux session and run the selected
+command. The coordinator creates separately attachable worker sessions for the
+selected stages:
 
 ```sh
 tmux new -s trade-ai-training
 uv run python -m trade_ai.model.training.train_master --all
 ```
 
+For sequential stage execution, run the copied single-process entry point with
+the same flags:
+
+```sh
+# Use the existing stage functions without launching per-stage tmux sessions.
+uv run python -m trade_ai.model.training.train_master_singleThread --all
+```
+
 In an interactive terminal, the selector opens even when flags are supplied;
 those choices start preselected for confirmation. In a non-interactive terminal,
-explicit flags run directly. Training stays attached to the tmux pane. Detach
-with `Ctrl+B`, then `D`; reconnect with `tmux attach -t trade-ai-training`.
-Stop training with `Ctrl+C` in the tmux pane.
+explicit flags run directly. Detach from the coordinator with `Ctrl+B`, then
+`D`; reconnect with `tmux attach -t trade-ai-training`. The coordinator prints
+the individual worker session names for attaching to or stopping download,
+direction, and PPO stages. Logs and status files are saved under
+`.run_cache/training-logs/`.

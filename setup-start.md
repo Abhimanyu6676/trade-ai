@@ -10,6 +10,7 @@ Update it when setup or startup steps change, or when a new setup/start check is
 
 - Python 3.14 or newer, as specified by `.python-version` and `pyproject.toml`.
 - `uv` for dependency and project environment management.
+- `tmux` on the training host for the parallel training runner's detached workers.
 - Gymnasium and Stable-Baselines3 for the PPO meta-agent; `uv sync` installs them.
 - The GNU OpenMP runtime (`libgomp1` on Debian/Ubuntu), required by LightGBM.
 - An OpenAlgo endpoint and API key for market-data access.
@@ -118,21 +119,39 @@ export PIP_CACHE_DIR="$(pwd)/.run_cache"
 uv run python src/trade_ai/app.py
 ```
 
-To keep a training run available after disconnecting, start it in tmux. Run
-these commands from the repository root:
+The training CLI starts selected stages in separate tmux sessions, each with its
+own log and status file under `.run_cache/training-logs/`. Run the coordinator
+inside tmux as well if it must continue waiting after your SSH connection
+closes. Start it from the repository root:
 
 ```sh
 tmux new -s trade-ai-training
 uv run python -m trade_ai.model.training.train_master --all
 ```
 
-Detach with `Ctrl+B`, then `D`; reconnect with
-`tmux attach -t trade-ai-training`. In an interactive terminal, the multi-option
+To run the original sequential stage flow without per-stage tmux workers, use
+the reference entry point instead:
+
+```sh
+# Run download, directions, and PPO sequentially in the current process.
+uv run python -m trade_ai.model.training.train_master_singleThread --all
+```
+
+The sequential runner does not require tmux. “Sequential” describes stage
+ordering; LightGBM and PyTorch may still use their configured internal CPU
+threads.
+
+Detach from the coordinator with `Ctrl+B`, then `D`; reconnect with
+`tmux attach -t trade-ai-training`. The CLI prints each worker session name and
+its log path. From a regular shell, attach to a worker with
+`tmux attach -t <session>`; from another tmux session, switch with
+`tmux switch-client -t <session>`. Detach with `Ctrl+B`, then `D`. Stop one worker gracefully with
+`tmux send-keys -t <session> C-c`. In an interactive terminal, the multi-option
 selector opens even when model flags are supplied, with those choices preselected
 for confirmation. In a non-interactive terminal, explicit flags run directly.
 Canceling the selector or confirming without any choices exits without starting
-training. `--all` downloads missing history, trains all four base specialists,
-then trains the shared PPO meta-agent.
+training. `--all` downloads missing history, trains the long and short direction
+groups concurrently, then trains the shared PPO meta-agent.
 
 Examples of other selections:
 
@@ -147,7 +166,9 @@ out-of-sample predictions from each specialist. Use `--download` with other
 flags to fetch missing ticker history before training. See
 `src/trade_ai/model/training/training.md` for validation and lifecycle details.
 
-Stop training with `Ctrl+C` in its tmux pane.
+Stop the coordinator with `Ctrl+C` in its tmux pane. Stop a stage worker with
+its printed `tmux send-keys` command; interrupting one worker does not stop its
+peer direction worker.
 
 ## First Start
 
