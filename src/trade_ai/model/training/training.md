@@ -41,15 +41,20 @@ PPO artifacts must all be retrained before prediction resumes.
 
 `train_master_helper.py` supports these model and download flags:
 `--long_lgb`, `--long_gru`, `--short_lgb`, `--short_gru`, `--meta_ensemble`,
-`--download`, and `--all`. In an interactive terminal, the CLI always opens a
-multi-option selector; any flags supplied on the command line are preselected
-for confirmation and can be changed before training starts. In a non-interactive
-terminal, explicit flags run directly because a selector cannot be shown. `--all`
-downloads missing ticker history, trains all four specialists, then trains PPO.
+`--download`, and `--all`. In an interactive terminal, the CLI opens a
+multi-option selector after the execution mode is chosen; any model flags
+supplied on the command line are preselected for confirmation and can be changed
+before training starts. In a non-interactive terminal, explicit flags run
+directly because a selector cannot be shown. `--all` downloads missing ticker
+history, trains all four specialists, then trains PPO.
 Use `--download` with model flags to request the download step alongside selected
-training stages. The command stores long and short specialist selections in
-separate typed tuples. Canceling the selector or confirming an empty selection
-exits with a clear message without starting a stage.
+training stages. The public `train_master.py` entry point first asks whether to
+use single-thread or multi-thread execution, then forwards the training flags to
+that runner. In a non-interactive terminal, use `--single-thread` or
+`--multi-thread`; with neither flag, multi-thread execution remains the default.
+The command stores long and short specialist selections in separate typed tuples.
+Canceling either selector or confirming an empty training selection exits without
+starting a stage.
 
 Examples:
 
@@ -66,8 +71,10 @@ uv run python -m trade_ai.model.training.train_master --meta_ensemble
 
 ## Training execution
 
-`train_master.py` is the parallel parent coordinator. It runs selected stages in separate
-detached tmux sessions, each with its own log and exit-status file under
+`train_master_multiThread.py` is the parallel parent coordinator. The short
+`train_master.py` entry point selects the single-thread or multi-thread runner
+and passes through the training options. The multi-thread runner starts selected
+stages in separate detached tmux sessions, each with its own log and exit-status file under
 `.run_cache/training-logs/<run-id>/`. A worker command dispatches to the existing
 download, direction-group, or PPO stage function. Logs are also piped through
 `tee` into the tmux pane, so they remain available after the worker exits.
@@ -88,8 +95,9 @@ another tmux session, switch with `tmux switch-client -t <session>`. Detach with
 `Ctrl+B`, then `D`. Stop a worker with `tmux send-keys -t <session> C-c`; the
 coordinator records the nonzero worker status and continues collecting results
 from its peers. Run the coordinator inside its own tmux session if it must keep
-waiting after your SSH connection closes. Install tmux on the training host
-before starting this CLI. It does not set CPU affinity or thread limits, so LightGBM,
+waiting after your SSH connection closes. The tmux executable is required on the
+training host for multi-thread execution; single-thread execution does not
+require it. The runner does not set CPU affinity or thread limits, so LightGBM,
 PyTorch, and other libraries use their own defaults.
 
 The CLI does not initialize the inference model manager, back up or unload
@@ -97,9 +105,9 @@ loaded models, or reload artifacts afterward. Trainer modules manage their own
 artifact writes and validation. Run it independently on the training VPS;
 deploy resulting artifacts to the inference VPS and restart or reload that
 service separately.
-For sequential execution without per-stage tmux sessions, use
-`train_master_singleThread.py` with the same selection flags. It runs download,
-the long direction, the short direction, and PPO in order in the CLI process.
+For sequential execution without per-stage tmux sessions, select the
+single-thread runner through `train_master.py`. It runs download, the long
+direction, the short direction, and PPO in order in the CLI process.
 “Sequential” describes stage scheduling; LightGBM and PyTorch may still use
 their configured internal CPU threads.
 Each base model must have exactly one registered trainer; duplicate registrations
@@ -229,21 +237,21 @@ from all four specialists.
 
 ## Launching training
 
-From the repository root, start a coordinator tmux session and run the selected
-command. The coordinator creates separately attachable worker sessions for the
-selected stages:
+For multi-thread execution, run the coordinator from the repository root inside
+tmux if it must continue waiting after your SSH connection closes. It creates
+separately attachable worker sessions for the selected stages:
 
 ```sh
 tmux new -s trade-ai-training
-uv run python -m trade_ai.model.training.train_master --all
+uv run python -m trade_ai.model.training.train_master --multi-thread --all
 ```
 
-For sequential stage execution, run the copied single-process entry point with
-the same flags:
+For sequential stage execution, select the single-thread runner with the same
+training flags:
 
 ```sh
-# Use the existing stage functions without launching per-stage tmux sessions.
-uv run python -m trade_ai.model.training.train_master_singleThread --all
+# Run stages in order without launching per-stage tmux sessions.
+uv run python -m trade_ai.model.training.train_master --single-thread --all
 ```
 
 In an interactive terminal, the selector opens even when flags are supplied;

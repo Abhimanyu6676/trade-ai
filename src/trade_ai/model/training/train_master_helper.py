@@ -12,6 +12,7 @@ from typing import Literal, ParamSpec, cast, get_args
 
 from InquirerPy.base.control import Choice
 from InquirerPy.prompts.checkbox import CheckboxPrompt
+from InquirerPy.prompts.list import ListPrompt
 
 from trade_ai.logger import logger
 from trade_ai.model.modelTypes import (
@@ -22,6 +23,7 @@ from trade_ai.model.modelTypes import (
 )
 
 TrainingOption = PREDICTION_MODELS | Literal["all", "download"]
+TrainingMode = Literal["singleThread", "multiThread"]
 P = ParamSpec("P")
 
 
@@ -33,6 +35,45 @@ class TrainingCommand:
     short_models: tuple[SHORT_BASE_MODELS, ...] = ()
     train_meta_agent: bool = False
     download_data: bool = False
+
+
+def select_training_mode(
+    argv: Sequence[str],
+) -> tuple[TrainingMode | None, list[str]]:
+    """Select a runner mode and return the remaining arguments for that runner."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    mode_flags = parser.add_mutually_exclusive_group()
+    mode_flags.add_argument("--single-thread", action="store_true")
+    mode_flags.add_argument("--multi-thread", action="store_true")
+
+    # Consume only mode flags so model and download options pass through unchanged.
+    parsed, training_arguments = parser.parse_known_args(list(argv))
+    if parsed.single_thread:
+        return "singleThread", training_arguments
+    if parsed.multi_thread:
+        return "multiThread", training_arguments
+
+    # Forward help directly and preserve the current multi-thread default.
+    if "--help" in training_arguments or "-h" in training_arguments:
+        return "multiThread", training_arguments
+    if not sys.stdin.isatty():
+        return "multiThread", training_arguments
+
+    # Interactive users choose sequential stages or concurrent direction workers.
+    selected_mode = ListPrompt(
+        message="How should training run?",
+        choices=[
+            Choice("singleThread", name="Single-thread (run stages sequentially)"),
+            Choice("multiThread", name="Multi-thread (run directions concurrently)"),
+        ],
+        default="multiThread",
+        instruction="(Use arrows to choose, then press enter)",
+        raise_keyboard_interrupt=False,
+        mandatory=False,
+    ).execute()
+    if selected_mode not in ("singleThread", "multiThread"):
+        return None, training_arguments
+    return cast(TrainingMode, selected_mode), training_arguments
 
 
 def safe_stage(

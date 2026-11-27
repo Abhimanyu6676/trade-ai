@@ -47,11 +47,12 @@ uv sync
 uv run python src/trade_ai/app.py
 ```
 
-Run all four base specialists and the common meta-agent in a tmux session:
+Multi-thread training requires `tmux`; single-thread training does not. To keep
+the multi-thread coordinator running if you disconnect, start it in tmux:
 
 ```sh
 tmux new -s trade-ai-training
-uv run python -m trade_ai.model.training.train_master --all
+uv run python -m trade_ai.model.training.train_master --multi-thread --all
 ```
 
 Detach with `Ctrl+B`, then `D`; see [setup-start.md](setup-start.md) for
@@ -83,7 +84,11 @@ trade-ai/
     │       ├── train_lgb.py          # Shared directional LightGBM trainer
     │       ├── train_rl.py           # Unified PPO training
     │       ├── trading_env.py        # Historical PPO environment
-    │       ├── train_master.py       # Synchronous training CLI
+    │       ├── train_master.py       # Training mode selector
+    │       ├── train_master_multiThread.py  # tmux training coordinator
+    │       ├── train_master_singleThread.py # Sequential training coordinator
+    │       ├── train_master_helper.py # Shared training option selection
+    │       ├── train_master_process.py # tmux worker lifecycle
     │       └── training.md           # Training lifecycle and commands
     ├── indicator/                   # Technical indicator implementations
     ├── server/                      # FastAPI routes and API guidebook

@@ -1,6 +1,6 @@
 # trade-ai Current Context
 
-Last reviewed: 2026-11-01.
+Last reviewed: 2026-11-27.
 
 ## Purpose and Runtime Flow
 
@@ -154,10 +154,15 @@ logger instead of creating module-specific loggers. Python's
   initial no-data chunks are skipped until history begins; any empty/no-data
   chunk afterward rejects the whole download to prevent gaps. Failed downloads
   are not cached, and successful history caches are not automatically refreshed.
-- `training/train_master.py` loads the repository environment, parses model
-  flags with `training/train_master_helper.py`, stores long and short model
-  selections in separate typed tuples, and coordinates selected stages in tmux
-  worker sessions. In an interactive terminal, the selector always opens and
+- `training/train_master.py` asks whether to use the single-thread or
+  multi-thread runner, then launches the selected module with the remaining
+  training flags. Interactive runs show the mode selector; non-interactive runs
+  accept `--single-thread` or `--multi-thread`, defaulting to multi-thread when
+  neither is supplied. `training/train_master_multiThread.py` loads the
+  repository environment, parses model flags with
+  `training/train_master_helper.py`, stores long and short model selections in
+  separate typed tuples, and coordinates selected stages in tmux worker
+  sessions. In an interactive terminal, the training selector always opens and
   preselects explicit flags for confirmation; non-interactive invocations use
   explicit flags directly. Canceling or confirming an empty selection exits
   without training. The trainer registry rejects duplicate registrations and is
@@ -174,12 +179,12 @@ logger instead of creating module-specific loggers. Python's
   concurrently, then trains PPO. It runs independently on the training VPS and
   does not load the inference model manager or back up, unload, or reload model
   artifacts. Trainer modules manage their own artifact writes; deploy results to
-  the inference VPS and restart or reload that service separately. The CLI
-  leaves CPU affinity and thread counts at library defaults. See
-  `model/training/training.md` for command details. The copied
-  `training/train_master_singleThread.py` entry point retains the original
-  sequential stage runner and accepts the same training flags without launching
-  worker tmux sessions; its ML libraries may still use internal CPU threads.
+  the inference VPS and restart or reload that service separately. The
+  multi-thread runner leaves CPU affinity and thread counts at library defaults.
+  See `model/training/training.md` for command details. The copied
+  `training/train_master_singleThread.py` runs downloads, selected directions,
+  and PPO sequentially in the CLI process without launching worker tmux sessions;
+  its ML libraries may still use internal CPU threads.
 - `training/util.py` provides chunked downloads, missing-cache prefetching,
   CSV-only loading, shared ticker feature/label preparation, chronological row
   bounds, and PPO market metadata for training data.
@@ -252,9 +257,11 @@ logger instead of creating module-specific loggers. Python's
   implementation; `training/rl/` joins base OOS predictions.
 - `src/trade_ai/model/training/train_lgb.py`, `train_gru.py`, and `train_rl.py`:
   base-model and PPO training implementations.
-- `src/trade_ai/model/training/train_master.py` and
-  `train_master_helper.py`: training command entry point, command parsing, and
-  download-worker setup.
+- `src/trade_ai/model/training/train_master.py`: execution-mode selector and
+  runner launcher; `train_master_singleThread.py` and
+  `train_master_multiThread.py`: sequential and tmux-based training runners;
+  `train_master_helper.py`: mode and model option selection;
+  `train_master_process.py`: tmux worker lifecycle.
 - `src/trade_ai/model/training/trading_env.py`: PPO observation contract and
   historical simulator.
 - `src/trade_ai/model/models.py`: four base models, PPO loading, schema checks,
@@ -274,13 +281,17 @@ logger instead of creating module-specific loggers. Python's
 
 - Python 3.14 or newer, `uv`, Gymnasium, Stable-Baselines3, and GNU OpenMP
   (`libgomp1` on Debian/Ubuntu) are required.
+- The `tmux` executable is required on the training host for the multi-thread
+  runner; the single-thread runner does not require it.
 - `environmentLoader.py` requires `OPENALGO_API_KEY`, `OPENALGO_HOST`, and
   `TRADE_AI_CHAT_ORIGINS`, loading the repository-root `.env` while preserving
   existing process environment values. Never store credentials in tracked files
   or logs.
 - Install dependencies with `uv sync`; start the app with
   `uv run python src/trade_ai/app.py`.
-- Train using `uv run python -m trade_ai.model.training.train_master --all` or another model flag.
+- Train using `uv run python -m trade_ai.model.training.train_master --all` or
+  another model flag. Interactive runs ask for an execution mode;
+  non-interactive runs default to multi-thread.
 - Download missing training data with `uv run python -m trade_ai.model.training.train_master --download`.
 - No test command is configured in `pyproject.toml`; do not add or run tests
   unless requested.

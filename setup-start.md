@@ -10,7 +10,8 @@ Update it when setup or startup steps change, or when a new setup/start check is
 
 - Python 3.14 or newer, as specified by `.python-version` and `pyproject.toml`.
 - `uv` for dependency and project environment management.
-- `tmux` on the training host for the parallel training runner's detached workers.
+- `tmux` is mandatory on the training host for multi-thread training; single-thread
+  training does not require it.
 - Gymnasium and Stable-Baselines3 for the PPO meta-agent; `uv sync` installs them.
 - The GNU OpenMP runtime (`libgomp1` on Debian/Ubuntu), required by LightGBM.
 - An OpenAlgo endpoint and API key for market-data access.
@@ -61,6 +62,13 @@ Run commands from the repository root.
 - Run project commands through `uv run` so they use the managed environment.
 - Avoid installing dependencies into the system Python with `pip`.
 - After changing dependency declarations, run `uv sync` to update the environment and lock file.
+- Install `tmux` on Debian/Ubuntu training hosts when using multi-thread mode:
+
+  ```sh
+  sudo apt update
+  sudo apt install -y tmux
+  tmux -V
+  ```
 
 ## Pre-Start Checks
 
@@ -119,25 +127,28 @@ export PIP_CACHE_DIR="$(pwd)/.run_cache"
 uv run python src/trade_ai/app.py
 ```
 
-The training CLI starts selected stages in separate tmux sessions, each with its
-own log and status file under `.run_cache/training-logs/`. Run the coordinator
-inside tmux as well if it must continue waiting after your SSH connection
-closes. Start it from the repository root:
+The multi-thread runner starts selected stages in separate tmux sessions, each
+with its own log and status file under `.run_cache/training-logs/`. Run the
+coordinator inside tmux as well if it must continue waiting after your SSH
+connection closes. Start it from the repository root:
 
 ```sh
 tmux new -s trade-ai-training
-uv run python -m trade_ai.model.training.train_master --all
+uv run python -m trade_ai.model.training.train_master --multi-thread --all
 ```
 
-To run the original sequential stage flow without per-stage tmux workers, use
-the reference entry point instead:
+The `train_master.py` entry point asks for a runner in an interactive terminal.
+Use `--multi-thread` or `--single-thread` to select it without a prompt. In
+non-interactive runs with no mode flag, multi-thread execution is the default.
+
+To run the stages sequentially without per-stage tmux workers:
 
 ```sh
 # Run download, directions, and PPO sequentially in the current process.
-uv run python -m trade_ai.model.training.train_master_singleThread --all
+uv run python -m trade_ai.model.training.train_master --single-thread --all
 ```
 
-The sequential runner does not require tmux. “Sequential” describes stage
+Single-thread execution does not require tmux. “Sequential” describes stage
 ordering; LightGBM and PyTorch may still use their configured internal CPU
 threads.
 
@@ -156,9 +167,9 @@ groups concurrently, then trains the shared PPO meta-agent.
 Examples of other selections:
 
 ```sh
-uv run python -m trade_ai.model.training.train_master --long_lgb
-uv run python -m trade_ai.model.training.train_master --short_gru
-uv run python -m trade_ai.model.training.train_master --meta_ensemble
+uv run python -m trade_ai.model.training.train_master --multi-thread --long_lgb
+uv run python -m trade_ai.model.training.train_master --multi-thread --short_gru
+uv run python -m trade_ai.model.training.train_master --multi-thread --meta_ensemble
 ```
 
 RL is one shared policy over all four base models and requires compatible
