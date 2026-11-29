@@ -133,6 +133,8 @@ The collectors keep model-specific sample construction: LightGBM uses
 individual rows, while GRU builds same-session sequences and attaches each
 target to its sequence endpoint.
 
+The shared `train_lgb.py` workflow is owned by `LGB_TrainingClass`; the long
+and short entry points bind their direction and call its `train()` method.
 LightGBM uses its native categorical `Cap` and `Sector` fields, selects the
 boosting-round count on the middle validation period, and proceeds only if its
 validation logloss beats the training class-prior baseline. GRU uses
