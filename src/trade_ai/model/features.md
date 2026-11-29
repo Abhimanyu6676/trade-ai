@@ -17,14 +17,16 @@
 encodes metadata for LightGBM and removes metadata columns for GRU. Training,
 inference, and checkpoint validation use the corresponding model-specific input
 tuple. Checkpoint filenames include the schema version; checkpoints also store
-the version and ordered input names. The current feature schema version is 12.
+the version and ordered input names. The current feature schema version is 13.
 
 ## Model input inventory
 
 The tables show every input name and its scaling style. The technical features
-are shared by both models; RSI scaling differs. GRU has 67 inputs. LightGBM has
-those 67 plus two categorical metadata inputs, for 69 total. Active timeframes
-are 1m, 5m, 15m, and 1h; 3m and 30m are excluded.
+are shared by both models; RSI scaling differs. GRU has 66 inputs. LightGBM has
+those 66 plus two categorical metadata inputs, for 68 total. Active timeframes
+are 1m, 5m, 15m, and 1h; 3m and 30m are excluded. The 1h VWAP distance remains;
+only the session-local five-bar 1h VWAP rate of change is omitted because it
+becomes available after the allowed entry window.
 
 ### Returns — 3 features per model
 
@@ -36,7 +38,7 @@ are 1m, 5m, 15m, and 1h; 3m and 30m are excluded.
 | `ROC_5m` | Relative return ratio | Relative return ratio |
 | `ROC_15m` | Relative return ratio | Relative return ratio |
 
-### Multi-timeframe indicators — 64 features per model
+### Multi-timeframe indicators — 63 features per model
 
 The volatility ratio is rolling standard deviation of one-bar percentage
 returns over 10 bars divided by the same measure over 30 bars. Periods are bars
@@ -104,7 +106,6 @@ of the given timeframe (so 10 bars on 5m data spans 50 minutes).
 | 1h | MACD signal | `MACD_Signal_Pct_1h` | Relative to close | Relative to close |
 | 1h | MACD histogram | `MACD_Hist_Pct_1h` | Relative to close | Relative to close |
 | 1h | VWAP distance | `VWAP_Dist_1h` | Relative to VWAP | Relative to VWAP |
-| 1h | VWAP 5-bar rate of change | `VWAP_ROC_5_1h` | Relative ratio | Relative ratio |
 | 1h | FVG | `FVG_1h` | Binary 0/1 | Binary 0/1 |
 | 1h | Sweep | `Sweep_1h` | Binary 0/1 | Binary 0/1 |
 | 1h | Volatility ratio | `Vol_Ratio_10_30_1h` | Relative volatility ratio | Relative volatility ratio |

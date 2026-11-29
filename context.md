@@ -68,7 +68,7 @@ logger instead of creating module-specific loggers. Python's
   default returns ATR divided by close; `relative=False` returns price-unit
   ATR. Feature construction uses the relative default, and PPO consumes
   `ATR_14_1m` directly as volatility context without dividing it a second time.
-- The current feature schema is version 12: 67 GRU inputs and 69 LightGBM inputs.
+- The current feature schema is version 13: 66 GRU inputs and 68 LightGBM inputs.
   Both directional specialists use the same schemas. Active intervals are 1m,
   5m, 15m, and 1h; 3m and 30m are excluded.
 - `model/dataStore.py` owns the process-wide `CandleStore`, keyed by normalized
@@ -149,8 +149,8 @@ logger instead of creating module-specific loggers. Python's
 - `training/util.py:download_missing_stock_data()` saves missing ticker CSVs;
   trainer modules load local CSVs only. Downloads use
   adjacent inclusive 30-calendar-day OpenAlgo chunks with up to three attempts.
-  The current default download window ends 2026-07-31; a ticker listed after
-  that date, such as JPL, is skipped unless a newer local cache exists. Empty
+  The current default download window ends 2026-07-31; configured tickers listed
+  after that date are skipped unless a newer local cache exists. Empty
   initial no-data chunks are skipped until history begins; any empty/no-data
   chunk afterward rejects the whole download to prevent gaps. Failed downloads
   are not cached, and successful history caches are not automatically refreshed.
@@ -160,7 +160,7 @@ logger instead of creating module-specific loggers. Python's
   accept `--single-thread` or `--multi-thread`, defaulting to multi-thread when
   neither is supplied. `training/train_master_multiThread.py` loads the
   repository environment, parses model flags with
-  `training/train_master_multiThread_helper.py`, stores long and short model selections in
+  `training/train_master_helper.py`, stores long and short model selections in
   separate typed tuples, and coordinates selected stages in tmux worker
   sessions. In an interactive terminal, the training selector always opens and
   preselects explicit flags for confirmation; non-interactive invocations use
@@ -260,7 +260,7 @@ logger instead of creating module-specific loggers. Python's
 - `src/trade_ai/model/training/train_master.py`: execution-mode selector and
   runner launcher; `train_master_singleThread.py` and
   `train_master_multiThread.py`: sequential and tmux-based training runners;
-  `train_master_multiThread_helper.py`: mode and model option selection;
+  `train_master_helper.py`: mode and model option selection;
   `train_master_process.py`: tmux worker lifecycle.
 - `src/trade_ai/model/training/trading_env.py`: PPO observation contract and
   historical simulator.

@@ -11,7 +11,7 @@ from typing import cast, get_args
 from trade_ai.environmentLoader import load_environment
 from trade_ai.logger import logger
 from trade_ai.model.modelTypes import BASE_MODELS, LONG_BASE_MODELS, SHORT_BASE_MODELS
-from trade_ai.model.training.train_master_multiThread_helper import (
+from trade_ai.model.training.train_master_helper import (
     TrainingCommand,
     _literal_string_values,
     log_duration,

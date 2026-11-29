@@ -48,9 +48,6 @@ STOCK_METADATA: dict[str, StockMetadata] = {
     "ADANIPORTS": {"cap": MarketCap.LARGE, "sector": Sector.INFRASTRUCTURE},
     "ADANIPOWER": {"cap": MarketCap.LARGE, "sector": Sector.ENERGY},
     "JIOFIN": {"cap": MarketCap.LARGE, "sector": Sector.FINANCIAL_SERVICES},
-    # Jio Platforms listed 2026-10-28, after the AMFI Jan-Jun 2026 window;
-    # classify large from its listed market cap. OpenAlgo/NSE symbol is JPL.
-    "JPL": {"cap": MarketCap.LARGE, "sector": Sector.TELECOM},
     "AXISBANK": {"cap": MarketCap.LARGE, "sector": Sector.BANKING},
     "SUNPHARMA": {"cap": MarketCap.LARGE, "sector": Sector.PHARMACEUTICALS},
     "TATASTEEL": {"cap": MarketCap.LARGE, "sector": Sector.METALS},

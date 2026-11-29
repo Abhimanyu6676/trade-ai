@@ -6,7 +6,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 
-from trade_ai.model.training.train_master_multiThread_helper import (
+from trade_ai.model.training.train_master_helper import (
     TrainingMode,
     select_training_mode,
 )

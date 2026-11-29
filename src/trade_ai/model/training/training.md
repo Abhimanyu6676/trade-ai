@@ -39,7 +39,7 @@ PPO artifacts must all be retrained before prediction resumes.
 
 ## Training selectors
 
-`train_master_multiThread_helper.py` supports these model and download flags:
+`train_master_helper.py` supports these model and download flags:
 `--long_lgb`, `--long_gru`, `--short_lgb`, `--short_gru`, `--meta_ensemble`,
 `--download`, and `--all`. In an interactive terminal, the CLI opens a
 multi-option selector after the execution mode is chosen; any model flags
@@ -206,8 +206,8 @@ selection on the final holdout safe.
 `training/util.py:download_missing_stock_data()` downloads missing ticker CSVs
 when invoked. It uses the chunked downloader in the same module, which requests
 adjacent inclusive 30-calendar-day OpenAlgo chunks with up to three attempts.
-The current default download window ends 2026-07-31; a ticker listed after that
-date, such as JPL, is skipped unless a newer local cache exists. Empty initial
+The current default download window ends 2026-07-31; a configured ticker listed
+after that date is skipped unless a newer local cache exists. Empty initial
 chunks—including OpenAlgo's “no data available” response—are skipped until the
 first data chunk. Any empty/no-data chunk after history begins rejects the full
 download so a gapped CSV is not saved. If all chunks are empty, the ticker is

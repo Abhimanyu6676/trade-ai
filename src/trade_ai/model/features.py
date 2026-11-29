@@ -21,8 +21,10 @@ from trade_ai.util import lowercase_ohlcv_columns, resample_ohlcv
 
 DEFAULT_TIMEFRAMES = ("1m", "5m", "15m", "1h")
 DEFAULT_EMA_SPANS = (9, 21, 50)
+# Session VWAP ROC is an input only on frames where five bars form early enough.
+VWAP_ROC_TIMEFRAMES = ("1m", "5m", "15m")
 # Increment when the model input feature names, order, or meanings change.
-FEATURE_SCHEMA_VERSION = 12
+FEATURE_SCHEMA_VERSION = 13
 
 
 def _add_multi_timeframe_features(
@@ -72,11 +74,13 @@ def _add_multi_timeframe_features(
         for feature_name in macd_features.columns:
             features_tf[f"{feature_name}_{tf}"] = macd_features[feature_name]
 
-        # VWAP takes timestamps as its index and returns close-relative distance
-        # plus session-local rate of change for this timeframe.
+        # Keep VWAP distance across all timeframes; the hourly session reset
+        # makes its five-bar ROC unavailable during the allowed entry window.
         vwap_features = calculate_vwap(tf_df.set_index("timestamp"), relative=relative)
         features_tf[f"VWAP_Dist_{tf}"] = vwap_features["VWAP_Dist"].to_numpy()
-        features_tf[f"VWAP_ROC_5_{tf}"] = vwap_features["VWAP_ROC_5"].to_numpy()
+        # TODO: Address the 15m five-bar VWAP ROC warm-up delaying full rows past 10:00.
+        if tf in VWAP_ROC_TIMEFRAMES:
+            features_tf[f"VWAP_ROC_5_{tf}"] = vwap_features["VWAP_ROC_5"].to_numpy()
 
         features_tf[f"FVG_{tf}"] = calculate_fvg(tf_df)
         features_tf[f"Sweep_{tf}"] = calculate_liquidity_sweep(tf_df, window=20)
@@ -147,6 +151,8 @@ def compute_normalized_features(
 
 
 # Shared technical features for the default timeframes and EMA spans above.
+# The session-local hourly VWAP ROC is omitted because five hourly bars are not
+# available until after the configured entry window.
 BASE_FEATURE_COLUMNS = [
     "ROC_1m",
     "ROC_5m",
@@ -164,7 +170,7 @@ BASE_FEATURE_COLUMNS = [
             ),
             *(f"MACD_{name}_Pct_{timeframe}" for name in ("Line", "Signal", "Hist")),
             f"VWAP_Dist_{timeframe}",
-            f"VWAP_ROC_5_{timeframe}",
+            *((f"VWAP_ROC_5_{timeframe}",) if timeframe in VWAP_ROC_TIMEFRAMES else ()),
             f"FVG_{timeframe}",
             f"Sweep_{timeframe}",
             f"Vol_Ratio_10_30_{timeframe}",
