@@ -47,6 +47,16 @@ class PreparedLightGBMData:
     selection_validation: LightGBMPartition
 
 
+@dataclass(frozen=True)
+class LightGBMSelectionResult:
+    """Return only the selector values used by later training stages."""
+
+    selected_iterations: int
+    train_multi_logloss: float | None
+    validation_multi_logloss: float
+    class_prior_validation_multi_logloss: float
+
+
 class LGB_TrainingClass:
     """Train one direction-specific LightGBM specialist and its forecast artifacts."""
 
@@ -187,26 +197,21 @@ class LGB_TrainingClass:
             partitions["selection_validation"],
         )
 
-    def train(self) -> bool:
-        """Train, validate, and save this direction's LightGBM model."""
-        direction = self.direction
-        # Resolve direction-specific output paths before fitting any model.
-        model_path, schema_path = model_artifact_paths(direction, "lgb")
-        if schema_path is None:
-            raise RuntimeError("LightGBM training requires a schema sidecar path.")
-        model_path.parent.mkdir(parents=True, exist_ok=True)
-
-        logger.info("Initializing %s LightGBM training pipeline.", direction)
-
-        # Build the shared chronological selector partitions for this direction.
-        prepared = self.prepare_training_data()
+    def _select_training_iterations(
+        self,
+        prepared: PreparedLightGBMData,
+        params: dict[str, object],
+        categorical_features: list[str],
+    ) -> LightGBMSelectionResult | None:
+        """Fit the validation selector and return only metrics needed downstream."""
         X_train = prepared.selection_train.features
         y_train = prepared.selection_train.targets
         X_val = prepared.selection_validation.features
         y_val = prepared.selection_validation.targets
-        plan = prepared.plan
 
+        # Report class totals in the original trade-outcome labels for both splits.
         def class_counts(targets: pd.Series) -> dict[int, int]:
+            """Map encoded model labels back to stop, timeout, and target counts."""
             return {
                 -1: int((targets == 0).sum()),
                 0: int((targets == 1).sum()),
@@ -223,8 +228,7 @@ class LGB_TrainingClass:
             class_counts(y_val),
         )
 
-        # Preserve LightGBM's native categorical handling for market metadata.
-        categorical_features: list[str] = list(METADATA_FEATURE_COLUMNS)
+        # Keep metadata categorical and supply validation data for early stopping.
         train_data = lgb.Dataset(
             X_train,
             label=y_train,
@@ -237,22 +241,8 @@ class LGB_TrainingClass:
             categorical_feature=categorical_features,
         )
 
-        params = {
-            "objective": "multiclass",
-            "num_class": 3,
-            "metric": "multi_logloss",
-            "boosting_type": "gbdt",
-            "learning_rate": 0.03,
-            "num_leaves": 31,
-            "feature_fraction": 0.8,
-            "bagging_fraction": 0.8,
-            "bagging_freq": 5,
-            "verbose": -1,
-        }
-
+        # Pick the boosting count from the middle chronological validation period.
         logger.info("Training LightGBM model across %d estimators...", 500)
-
-        # Select the boosting-round count on the dedicated validation period.
         selection_model = lgb.train(
             params,
             train_data,
@@ -267,19 +257,29 @@ class LGB_TrainingClass:
 
         train_scores = selection_model.best_score.get("train", {})
         validation_scores = selection_model.best_score.get("validation", {})
+        train_metric = train_scores.get("multi_logloss")
+        validation_metric = validation_scores.get("multi_logloss")
+        train_multi_logloss = float(train_metric) if train_metric is not None else None
+        validation_multi_logloss = (
+            float(validation_metric) if validation_metric is not None else None
+        )
         logger.info(
             "LightGBM training summary: best_iteration=%d train_multi_logloss=%s "
             "validation_multi_logloss=%s",
             selection_model.best_iteration,
-            f"{train_scores['multi_logloss']:.5f}"
-            if "multi_logloss" in train_scores
-            else "unavailable",
-            f"{validation_scores['multi_logloss']:.5f}"
-            if "multi_logloss" in validation_scores
-            else "unavailable",
+            (
+                f"{train_multi_logloss:.5f}"
+                if train_multi_logloss is not None
+                else "unavailable"
+            ),
+            (
+                f"{validation_multi_logloss:.5f}"
+                if validation_multi_logloss is not None
+                else "unavailable"
+            ),
         )
 
-        validation_logloss = validation_scores.get("multi_logloss")
+        # Compare validation performance against a baseline using fit-split priors.
         train_class_priors = (
             y_train.value_counts(normalize=True)
             .reindex(range(3), fill_value=0.0)
@@ -294,25 +294,71 @@ class LGB_TrainingClass:
             "model validation_multi_logloss=%s",
             baseline_validation_logloss,
             (
-                f"{validation_logloss:.5f}"
-                if validation_logloss is not None
+                f"{validation_multi_logloss:.5f}"
+                if validation_multi_logloss is not None
                 else "unavailable"
             ),
         )
 
-        # Keep existing artifacts when validation does not beat the class-prior baseline.
+        # Reject the selector before later stages can replace artifacts or emit streams.
         if (
             selection_model.best_iteration < 1
-            or validation_logloss is None
-            or validation_logloss >= baseline_validation_logloss
+            or validation_multi_logloss is None
+            or validation_multi_logloss >= baseline_validation_logloss
         ):
             logger.warning(
                 "LightGBM did not beat the class-prior validation baseline; "
                 "not replacing the existing checkpoint."
             )
-            return False
+            return None
 
-        selected_iterations = int(selection_model.best_iteration)
+        # Return just the scalar values needed by fold fitting and schema writing.
+        return LightGBMSelectionResult(
+            selected_iterations=int(selection_model.best_iteration),
+            train_multi_logloss=train_multi_logloss,
+            validation_multi_logloss=validation_multi_logloss,
+            class_prior_validation_multi_logloss=baseline_validation_logloss,
+        )
+
+    def train(self) -> bool:
+        """Train, validate, and save this direction's LightGBM model."""
+        direction = self.direction
+        # Resolve direction-specific output paths before fitting any model.
+        model_path, schema_path = model_artifact_paths(direction, "lgb")
+        if schema_path is None:
+            raise RuntimeError("LightGBM training requires a schema sidecar path.")
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+
+        logger.info("Initializing %s LightGBM training pipeline.", direction)
+
+        # Build the shared chronological selector partitions for this direction.
+        prepared = self.prepare_training_data()
+        plan = prepared.plan
+
+        # Preserve LightGBM's native categorical handling for market metadata.
+        categorical_features: list[str] = list(METADATA_FEATURE_COLUMNS)
+        params = {
+            "objective": "multiclass",
+            "num_class": 3,
+            "metric": "multi_logloss",
+            "boosting_type": "gbdt",
+            "learning_rate": 0.03,
+            "num_leaves": 31,
+            "feature_fraction": 0.8,
+            "bagging_fraction": 0.8,
+            "bagging_freq": 5,
+            "verbose": -1,
+        }
+
+        # Stop when the isolated selector fails its validation baseline gate.
+        selection = self._select_training_iterations(
+            prepared,
+            params,
+            categorical_features,
+        )
+        if selection is None:
+            return False
+        selected_iterations = selection.selected_iterations
 
         # Generate frozen, expanding-fold predictions for downstream PPO training.
         fold_metadata_parts: list[pd.DataFrame] = []
@@ -419,17 +465,11 @@ class LGB_TrainingClass:
             "final_fit_rows": len(final_train.features),
             "final_fit_cutoff": plan.final_holdout_start.date().isoformat(),
             "walk_forward_folds": len(plan.oos_folds),
-            "train_multi_logloss": (
-                float(train_scores["multi_logloss"])
-                if "multi_logloss" in train_scores
-                else None
+            "train_multi_logloss": selection.train_multi_logloss,
+            "validation_multi_logloss": selection.validation_multi_logloss,
+            "class_prior_validation_multi_logloss": (
+                selection.class_prior_validation_multi_logloss
             ),
-            "validation_multi_logloss": (
-                float(validation_scores["multi_logloss"])
-                if "multi_logloss" in validation_scores
-                else None
-            ),
-            "class_prior_validation_multi_logloss": baseline_validation_logloss,
         }
         atomic_write_json(schema_path, schema)
         logger.info(
