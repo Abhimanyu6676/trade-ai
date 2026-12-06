@@ -57,6 +57,14 @@ class LightGBMSelectionResult:
     class_prior_validation_multi_logloss: float
 
 
+@dataclass(frozen=True)
+class WalkForwardFoldResult:
+    """Hold the compact outputs needed after one OOS fold finishes."""
+
+    metadata: pd.DataFrame
+    probabilities: np.ndarray
+
+
 class LGB_TrainingClass:
     """Train one direction-specific LightGBM specialist and its forecast artifacts."""
 
@@ -320,6 +328,59 @@ class LGB_TrainingClass:
             class_prior_validation_multi_logloss=baseline_validation_logloss,
         )
 
+    def _train_walk_forward_fold(
+        self,
+        plan: WalkForwardPlan,
+        fold_index: int,
+        fold_start: pd.Timestamp,
+        fold_end: pd.Timestamp,
+        selected_iterations: int,
+        params: dict[str, object],
+        categorical_features: list[str],
+    ) -> WalkForwardFoldResult:
+        """Fit one expanding-window model and return only its OOS output."""
+        # Build the fold's fit and OOS data from the shared chronological boundaries.
+        fold_parts = self._collect_partitions(
+            plan,
+            {
+                "fit": (None, fold_start, True, False),
+                "oos": (fold_start, fold_end, False, True),
+            },
+        )
+        fold_train = fold_parts["fit"]
+        fold_oos = fold_parts["oos"]
+
+        # Fit a fresh model only on rows strictly before this fold's OOS window.
+        fold_model = lgb.train(
+            params,
+            lgb.Dataset(
+                fold_train.features,
+                label=fold_train.targets,
+                categorical_feature=categorical_features,
+            ),
+            num_boost_round=selected_iterations,
+        )
+
+        # Keep only the provenance and probabilities consumed by the PPO stage.
+        fold_metadata = fold_oos.metadata.copy()
+        fold_metadata["fold_id"] = f"fold_{fold_index}"
+        fold_metadata["model_training_cutoff"] = fold_start.date().isoformat()
+        fold_probabilities = np.asarray(
+            fold_model.predict(fold_oos.features), dtype=np.float64
+        )
+        logger.info(
+            "%s LightGBM walk-forward fold %d/%d: fit rows=%d OOS rows=%d "
+            "OOS dates=%s..%s",
+            self.direction,
+            fold_index,
+            len(plan.oos_folds),
+            len(fold_train.features),
+            len(fold_oos.features),
+            fold_start.date(),
+            (fold_end - pd.Timedelta(days=1)).date(),
+        )
+        return WalkForwardFoldResult(fold_metadata, fold_probabilities)
+
     def train(self) -> bool:
         """Train, validate, and save this direction's LightGBM model."""
         direction = self.direction
@@ -359,47 +420,25 @@ class LGB_TrainingClass:
         if selection is None:
             return False
         selected_iterations = selection.selected_iterations
+        # Drop selector partitions before fold collection allocates its own large frames.
+        del prepared
 
         # Generate frozen, expanding-fold predictions for downstream PPO training.
         fold_metadata_parts: list[pd.DataFrame] = []
         fold_probability_parts: list[np.ndarray] = []
         for fold_index, (fold_start, fold_end) in enumerate(plan.oos_folds, start=1):
-            fold_parts = self._collect_partitions(
+            # Keep fold-local datasets and the fitted Booster inside the helper scope.
+            fold_result = self._train_walk_forward_fold(
                 plan,
-                {
-                    "fit": (None, fold_start, True, False),
-                    "oos": (fold_start, fold_end, False, True),
-                },
-            )
-            fold_train = fold_parts["fit"]
-            fold_oos = fold_parts["oos"]
-            fold_model = lgb.train(
-                params,
-                lgb.Dataset(
-                    fold_train.features,
-                    label=fold_train.targets,
-                    categorical_feature=categorical_features,
-                ),
-                num_boost_round=selected_iterations,
-            )
-            fold_metadata = fold_oos.metadata.copy()
-            fold_metadata["fold_id"] = f"fold_{fold_index}"
-            fold_metadata["model_training_cutoff"] = fold_start.date().isoformat()
-            fold_metadata_parts.append(fold_metadata)
-            fold_probability_parts.append(
-                np.asarray(fold_model.predict(fold_oos.features), dtype=np.float64)
-            )
-            logger.info(
-                "%s LightGBM walk-forward fold %d/%d: fit rows=%d OOS rows=%d "
-                "OOS dates=%s..%s",
-                direction,
                 fold_index,
-                len(plan.oos_folds),
-                len(fold_train.features),
-                len(fold_oos.features),
-                fold_start.date(),
-                (fold_end - pd.Timedelta(days=1)).date(),
+                fold_start,
+                fold_end,
+                selected_iterations,
+                params,
+                categorical_features,
             )
+            fold_metadata_parts.append(fold_result.metadata)
+            fold_probability_parts.append(fold_result.probabilities)
 
         # Refit with the selected iteration count, leaving the newest dates untouched.
         final_parts = self._collect_partitions(

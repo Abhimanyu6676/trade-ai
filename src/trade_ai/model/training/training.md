@@ -137,7 +137,8 @@ The shared `train_lgb.py` workflow is owned by `LGB_TrainingClass`; the long
 and short entry points bind their direction and call its `train()` method.
 Its `_select_training_iterations()` helper runs the validation selector and
 returns the chosen iteration count plus the scalar metrics needed by refits and
-the schema sidecar.
+the schema sidecar. The training loop runs each OOS fold through
+`_train_walk_forward_fold()`, which returns only fold metadata and probabilities.
 LightGBM uses its native categorical `Cap` and `Sector` fields, selects the
 boosting-round count on the middle validation period, and proceeds only if its
 validation logloss beats the training class-prior baseline. GRU uses
