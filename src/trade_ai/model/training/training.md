@@ -69,6 +69,37 @@ uv run python -m trade_ai.model.training.train_master --short_gru
 uv run python -m trade_ai.model.training.train_master --meta_ensemble
 ```
 
+## GRU trainer variants
+
+The long and short wrappers, and the training coordinator, use
+`train_gru.py` as the active GRU trainer. It caches prepared ticker features
+across date partitions, globally shuffles fit sequences across tickers, uses a
+minimum batch size of 2,048, and takes every fourth eligible endpoint in fit
+partitions. Validation, OOS, and final-holdout sequences retain every endpoint.
+On CPU, it uses two persistent data-loader workers, caps PyTorch intra-op
+threads at half the available logical CPUs, and enables bfloat16 autocast only
+when CPU support is detected. These fit-sampling and batching changes can
+change optimization and accuracy. The trainer writes the standard GRU
+checkpoints and OOS streams consumed by inference and PPO.
+
+`train_gru_legacy.py` preserves the prior per-ticker, stride-1, float32 training
+path with a default batch size of 256. It writes to the same standard artifact
+paths as `train_gru.py`, so running either trainer replaces that direction's
+checkpoint and prediction streams.
+
+`train_gru_mild_optmized.py` caches prepared features and uses vectorized window
+fetching while keeping stride 1 and float32 execution. Its default batch size
+is 2,048, and its outputs stay under
+`model/.run_cache/experiments/train_gru_mild_optmized/` for comparison.
+
+Each module can be run directly for one direction:
+
+```sh
+uv run python -m trade_ai.model.training.train_gru --direction long
+uv run python -m trade_ai.model.training.train_gru_legacy --direction long
+uv run python -m trade_ai.model.training.train_gru_mild_optmized --direction long
+```
+
 ## Training execution
 
 `train_master_multiThread.py` is the parallel parent coordinator. The short
@@ -97,8 +128,9 @@ coordinator records the nonzero worker status and continues collecting results
 from its peers. Run the coordinator inside its own tmux session if it must keep
 waiting after your SSH connection closes. The tmux executable is required on the
 training host for multi-thread execution; single-thread execution does not
-require it. The runner does not set CPU affinity or thread limits, so LightGBM,
-PyTorch, and other libraries use their own defaults.
+require it. The runner does not set CPU affinity or library thread limits. The
+active GRU trainer applies its own PyTorch CPU thread limit; LightGBM and other
+libraries use their configured defaults.
 
 The CLI does not initialize the inference model manager, back up or unload
 loaded models, or reload artifacts afterward. Trainer modules manage their own
@@ -156,10 +188,11 @@ fold ID, and the exclusive model-training cutoff. The four OOS manifests record
 schemas and final-checkpoint SHA-256 digests; PPO rejects missing, stale, or
 misaligned streams. Final-holdout predictions are saved separately. Splits are
 not randomized across rows or tickers: missing tickers are skipped, while all
-eligible tickers use the same global session dates. GRU shuffles minibatches
-within its fit partition, LightGBM uses its configured bagging/feature sampling,
-and PPO samples episodes within its fit partition; these do not alter which
-dates belong to fit, selection, OOS, or holdout.
+eligible tickers use the same global session dates. The active GRU trainer
+shuffles fit sequences globally across tickers and samples fit endpoints at
+stride 4; validation and prediction partitions use stride 1. LightGBM uses its
+configured bagging/feature sampling, and PPO samples episodes within its fit
+partition; none of these choices move rows across date boundaries.
 
 ## Unified PPO meta-agent
 

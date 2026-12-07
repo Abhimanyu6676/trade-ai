@@ -117,10 +117,22 @@ logger instead of creating module-specific loggers. Python's
   the newest 10% final holdout, evaluating every available ticker/session
   episode. The holdout result is recorded but does not gate saving; the
   save/reject decision uses the policy-selection period against a flat baseline.
-- Date partitions are chronological, not random. GRU shuffles minibatches only
-  within its fit rows; LightGBM's bagging and feature-fraction settings sample
-  during fitting; PPO samples ticker/session episodes only within its fit
-  partition. These optimization choices do not move rows across date splits.
+- Date partitions are chronological, not random. The active `train_gru.py`
+  caches prepared ticker features across selector, OOS, and final partitions,
+  globally shuffles fit sequences across tickers, uses a batch size of at least
+  2,048, and samples fit endpoints with stride 4. Validation and prediction
+  partitions use stride 1. CPU runs use two persistent data-loader workers,
+  cap PyTorch intra-op threads at half the logical CPU count, and enable
+  bfloat16 autocast only when CPU support is detected. These fit-sampling and
+  batching changes can change optimization and accuracy; they do not move rows
+  across date splits.
+- `train_gru_legacy.py` keeps the previous per-ticker, stride-1, float32 path
+  with a default batch size of 256. `train_gru_mild_optmized.py` caches prepared
+  features and vectorizes window fetching, while retaining stride 1 and
+  float32; it defaults to batch size 2,048 and writes to an experiment directory.
+- LightGBM's bagging and feature-fraction settings sample during fitting, and
+  PPO samples ticker/session episodes only within its fit partition. Neither
+  changes which dates belong to fit, selection, OOS, or holdout.
   The automated boundaries, purging, frozen-base OOS inputs, provenance checks,
   and untouched final holdout reduce leakage risk but cannot detect look-ahead
   already embedded in source data/features or remove survivorship bias. Repeated
@@ -255,8 +267,10 @@ logger instead of creating module-specific loggers. Python's
   trainer entry points, and directional simulator wrappers.
 - `src/trade_ai/model/training/labeling.py`: shared direction-aware barrier
   implementation; `training/rl/` joins base OOS predictions.
-- `src/trade_ai/model/training/train_lgb.py`, `train_gru.py`, and `train_rl.py`:
-  base-model and PPO training implementations.
+- `src/trade_ai/model/training/train_lgb.py`, `train_gru.py`,
+  `train_gru_legacy.py`, `train_gru_mild_optmized.py`, and `train_rl.py`:
+  base-model and PPO training implementations, including the two retained GRU
+  comparison variants.
 - `src/trade_ai/model/training/train_master.py`: execution-mode selector and
   runner launcher; `train_master_singleThread.py` and
   `train_master_multiThread.py`: sequential and tmux-based training runners;

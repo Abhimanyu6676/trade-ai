@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import torch
 from torch import nn, optim
-from torch.utils.data import ConcatDataset, DataLoader, Dataset, default_collate
+from torch.utils.data import DataLoader, Dataset, default_collate
 
 from trade_ai.config.trading_config import SCHEMA_VERSION, Direction
 from trade_ai.logger import logger
@@ -38,7 +38,7 @@ from .util import (
 MIN_EPOCHS = 5
 MAX_EPOCHS = 20
 EARLY_STOPPING_PATIENCE = 3
-EXPERIMENT_NAME = "train_gru_gemini"
+EXPERIMENT_NAME = "train_gru_mild_optmized"
 EXPERIMENT_ROOT = (
     Path(__file__).resolve().parents[1] / ".run_cache" / "experiments" / EXPERIMENT_NAME
 )
@@ -46,33 +46,6 @@ PREDICTION_COLUMNS = ("p_stop", "p_timeout", "p_take_profit")
 KEY_COLUMNS = ("ticker", "timestamp")
 MARKET_COLUMNS = ("close", "ATR_14_1m", "Vol_Ratio_10_30_1m")
 PROVENANCE_COLUMNS = ("fold_id", "model_training_cutoff")
-TRAIN_WINDOW_STRIDE = 4
-GEMINI_MIN_BATCH_SIZE = 2048
-GEMINI_CPU_WORKERS = 2
-
-
-def _select_cpu_amp_dtype() -> torch.dtype | None:
-    """Return torch.bfloat16 only when the CPU supports hardware AMX/AVX512 BF16."""
-    if torch.cuda.is_available():
-        return None
-    # 1. Check PyTorch's native CPU capability flag (PyTorch 2.2+)
-    is_amx_bf16 = getattr(
-        getattr(torch._C, "_cpu", None), "_is_amx_bf16_supported", None
-    )
-    if callable(is_amx_bf16) and is_amx_bf16():
-        return torch.bfloat16
-    # 2. Fallback check against Linux /proc/cpuinfo flags
-    try:
-        with open("/proc/cpuinfo", encoding="utf-8") as cpuinfo:
-            flags = cpuinfo.read()
-        if "amx_bf16" in flags or "avx512_bf16" in flags:
-            return torch.bfloat16
-    except OSError:
-        pass
-    return None
-
-
-CPU_AMP_DTYPE = _select_cpu_amp_dtype()
 
 
 def _atomic_torch_save(checkpoint: dict[str, object], path: Path) -> None:
@@ -224,9 +197,8 @@ class SlidingWindowDataset(Dataset):
         session_dates_np: np.ndarray,
         sequence_length: int = DEFAULT_SEQUENCE_LENGTH,
         valid_starts: np.ndarray | None = None,
-        stride: int = 1,
     ):
-        """Prepare labeled endpoints with an optional fit-only sampling stride."""
+        """Keep source arrays and session-safe, labeled sequence endpoints."""
         # Reuse cached float32 inputs where possible to avoid copying ticker features.
         self.features = (
             features_np
@@ -235,8 +207,6 @@ class SlidingWindowDataset(Dataset):
         )
         self.targets = torch.tensor(targets_np, dtype=torch.float32)
         self.seq_len = sequence_length
-        if stride < 1:
-            raise ValueError("stride must be at least 1")
         if len(session_dates_np) != len(self.features):
             raise ValueError("session dates must align with feature rows")
         # Reuse the ticker's session-safe starts when a run-level cache supplies them.
@@ -247,23 +217,17 @@ class SlidingWindowDataset(Dataset):
         )
         target_indices = window_starts + sequence_length - 1
         labeled_windows = np.isfinite(targets_np[target_indices])
-        eligible_starts = window_starts[labeled_windows]
-        # Subsample only fit endpoints; validation and forecast rows retain every minute.
-        self.window_starts = (
-            eligible_starts[::stride] if stride > 1 else eligible_starts
-        )
-        # Resolve class indices once so DataLoader workers do not recast every label.
-        self.target_indices = self.window_starts + self.seq_len - 1
-        self.encoded_targets = (
-            self.targets[torch.as_tensor(self.target_indices, dtype=torch.long)].to(
-                torch.long
-            )
-            + 1
-        )
+        self.window_starts = window_starts[labeled_windows]
 
     def class_counts(self) -> dict[int, int]:
         """Count label classes represented by this dataset's sequences."""
-        labels = self.encoded_targets.numpy()
+        target_indices = self.window_starts + self.seq_len - 1
+        labels = (
+            self.targets[torch.as_tensor(target_indices, dtype=torch.long)]
+            .to(torch.long)
+            .numpy()
+            + 1
+        )
         counts = np.bincount(labels, minlength=3)
         return {-1: int(counts[0]), 0: int(counts[1]), 1: int(counts[2])}
 
@@ -272,13 +236,14 @@ class SlidingWindowDataset(Dataset):
         return len(self.window_starts)
 
     def __getitem__(self, idx: int):
-        """Return one feature window and its pre-encoded three-class target."""
+        """Return one feature window and its encoded three-class target."""
         # A sequence ends at the target row and never crosses a session boundary.
         start_idx = int(self.window_starts[idx])
-        # Return the pre-encoded class index with its original time-series window.
-        return self.features[
-            start_idx : start_idx + self.seq_len
-        ], self.encoded_targets[idx]
+        target_idx = start_idx + self.seq_len - 1
+        x_seq = self.features[start_idx : target_idx + 1]
+        # Convert Triple Barrier classes {-1, 0, 1} to CrossEntropy classes {0, 1, 2}.
+        y_val = self.targets[target_idx].to(torch.long) + 1
+        return x_seq, y_val
 
     def __getitems__(self, indices: list[int]) -> GRUBatch:
         """Gather a requested minibatch with one tensor index operation."""
@@ -288,7 +253,8 @@ class SlidingWindowDataset(Dataset):
         offsets = torch.arange(self.seq_len, dtype=torch.long)
         feature_indices = start_tensor.unsqueeze(1) + offsets.unsqueeze(0)
         batch_features = self.features[feature_indices]
-        batch_targets = self.encoded_targets[torch.as_tensor(indices, dtype=torch.long)]
+        target_indices = start_tensor + self.seq_len - 1
+        batch_targets = self.targets[target_indices].to(torch.long) + 1
         return GRUBatch(batch_features, batch_targets)
 
 
@@ -308,77 +274,6 @@ def _collate_gru_samples(
         tuple[torch.Tensor, torch.Tensor],
         default_collate(samples),
     )
-
-
-def _make_gru_loader(
-    partition: GRUDatasetPartition,
-    batch_size: int,
-    shuffle: bool,
-    device: torch.device,
-) -> DataLoader:
-    """Combine ticker datasets into the larger Gemini experiment batches."""
-    # Keep ticker order stable before the optional global sampler shuffles fit rows.
-    datasets = [
-        partition[ticker][0]
-        for ticker in sorted(partition)
-        if len(partition[ticker][0]) > 0
-    ]
-    if not datasets:
-        raise RuntimeError("Cannot build a GRU loader from an empty partition")
-
-    # Use CPU workers only for the C3 CPU experiment and retain them across epochs.
-    worker_count = GEMINI_CPU_WORKERS if device.type == "cpu" else 0
-    return DataLoader(
-        ConcatDataset(datasets),
-        batch_size=max(batch_size, GEMINI_MIN_BATCH_SIZE),
-        shuffle=shuffle,
-        drop_last=False,
-        num_workers=worker_count,
-        persistent_workers=worker_count > 0,
-        collate_fn=_collate_gru_samples,
-    )
-
-
-def _forward_and_loss(
-    model: nn.Module,
-    batch_X: torch.Tensor,
-    batch_y: torch.Tensor,
-    criterion: nn.Module,
-    device: torch.device,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Run one training or validation batch with CPU bfloat16 autocast when available."""
-    # Keep parameters and optimizer state in float32 while autocast selects eligible CPU ops.
-    use_cpu_amp = device.type == "cpu" and CPU_AMP_DTYPE is not None
-    if device.type == "cpu":
-        with torch.amp.autocast(
-            device_type="cpu",
-            dtype=CPU_AMP_DTYPE or torch.bfloat16,
-            enabled=use_cpu_amp,
-        ):
-            logits = model(batch_X)
-            loss = criterion(logits, batch_y)
-        return logits, loss
-
-    # Non-CPU devices retain the source trainer's float32 execution path.
-    logits = model(batch_X)
-    return logits, criterion(logits, batch_y)
-
-
-def _forward_logits(
-    model: nn.Module,
-    batch_X: torch.Tensor,
-    device: torch.device,
-) -> torch.Tensor:
-    """Run prediction with the same experimental CPU autocast mode as training."""
-    use_cpu_amp = device.type == "cpu" and CPU_AMP_DTYPE is not None
-    if device.type == "cpu":
-        with torch.amp.autocast(
-            device_type="cpu",
-            dtype=CPU_AMP_DTYPE or torch.bfloat16,
-            enabled=use_cpu_amp,
-        ):
-            return model(batch_X).float()
-    return model(batch_X)
 
 
 def _preload_gru_ticker_cache(
@@ -476,7 +371,6 @@ def _collect_gru_partitions_from_cache(
                 cached.session_dates,
                 sequence_length,
                 valid_starts=cached.valid_starts,
-                stride=(TRAIN_WINDOW_STRIDE if name == "fit" else 1),
             )
             if not len(dataset):
                 continue
@@ -517,32 +411,37 @@ def _fit_gru_fixed_epochs(
     ).to(device)
     optimizer = optim.Adam(model.parameters(), lr=learning_rate)
     criterion = nn.CrossEntropyLoss()
-    loader = _make_gru_loader(train_partition, batch_size, True, device)
     for epoch in range(epochs):
-        # Shuffle windows from all tickers together for the large-batch experiment.
+        # Track per-ticker duration so a long refit exposes progress before its epoch ends.
         model.train()
-        epoch_started = perf_counter()
         total_loss = 0.0
         total_samples = 0
-        for batch_index, (batch_X, batch_y) in enumerate(loader, start=1):
-            batch_X = batch_X.to(device, non_blocking=True)
-            batch_y = batch_y.to(device, non_blocking=True)
-            optimizer.zero_grad(set_to_none=True)
-            _, loss = _forward_and_loss(model, batch_X, batch_y, criterion, device)
-            loss.backward()
-            optimizer.step()
-            total_loss += loss.item() * len(batch_y)
-            total_samples += len(batch_y)
-            # Emit periodic progress so a long fold refit remains observable.
-            if batch_index % 25 == 0:
-                logger.info(
-                    "GRU refit epoch %d/%d: batches=%d sequences=%d elapsed=%.1fs",
-                    epoch + 1,
-                    epochs,
-                    batch_index,
-                    total_samples,
-                    perf_counter() - epoch_started,
-                )
+        for ticker in sorted(train_partition):
+            ticker_started = perf_counter()
+            dataset, _ = train_partition[ticker]
+            loader = DataLoader(
+                dataset,
+                batch_size=batch_size,
+                shuffle=True,
+                drop_last=False,
+                collate_fn=_collate_gru_samples,
+            )
+            for batch_X, batch_y in loader:
+                batch_X, batch_y = batch_X.to(device), batch_y.to(device)
+                optimizer.zero_grad()
+                loss = criterion(model(batch_X), batch_y)
+                loss.backward()
+                optimizer.step()
+                total_loss += loss.item() * len(batch_y)
+                total_samples += len(batch_y)
+            logger.info(
+                "GRU refit epoch %d/%d ticker %s: sequences=%d elapsed=%.1fs",
+                epoch + 1,
+                epochs,
+                ticker,
+                len(dataset),
+                perf_counter() - ticker_started,
+            )
         if not total_samples:
             raise RuntimeError("GRU refit has no labeled training sequences")
         logger.info(
@@ -566,20 +465,30 @@ def _predict_gru_partition(
     metadata_parts: list[pd.DataFrame] = []
     probability_parts: list[np.ndarray] = []
     model.eval()
-    loader = _make_gru_loader(partition, batch_size, False, device)
-    # Metadata uses the same sorted ticker order as ConcatDataset above.
-    for ticker in sorted(partition):
-        metadata = partition[ticker][1]
-        if not metadata.empty:
-            metadata_parts.append(metadata)
     with torch.inference_mode():
-        for batch_index, (batch_X, _) in enumerate(loader, start=1):
-            batch_X = batch_X.to(device, non_blocking=True)
-            logits = _forward_logits(model, batch_X, device)
-            probabilities = torch.softmax(logits.float(), dim=1)
-            probability_parts.append(probabilities.cpu().numpy())
-            if batch_index % 25 == 0:
-                logger.info("GRU prediction progress: batches=%d", batch_index)
+        for ticker in sorted(partition):
+            ticker_started = perf_counter()
+            dataset, metadata = partition[ticker]
+            loader = DataLoader(
+                dataset,
+                batch_size=batch_size,
+                shuffle=False,
+                drop_last=False,
+                collate_fn=_collate_gru_samples,
+            )
+            batches: list[np.ndarray] = []
+            for batch_X, _ in loader:
+                logits = model(batch_X.to(device))
+                batches.append(torch.softmax(logits, dim=1).cpu().numpy())
+            if batches:
+                metadata_parts.append(metadata)
+                probability_parts.append(np.concatenate(batches, axis=0))
+                logger.info(
+                    "GRU prediction ticker %s: sequences=%d elapsed=%.1fs",
+                    ticker,
+                    len(dataset),
+                    perf_counter() - ticker_started,
+                )
     if not metadata_parts:
         raise RuntimeError("GRU prediction partition produced no sequences")
     return (
@@ -601,16 +510,9 @@ def _evaluate_dataset(
     model.eval()
     with torch.no_grad():
         for batch_X, batch_y in dataloader:
-            batch_X = batch_X.to(device, non_blocking=True)
-            batch_y = batch_y.to(device, non_blocking=True)
-            logits, loss = _forward_and_loss(
-                model,
-                batch_X,
-                batch_y,
-                criterion,
-                device,
-            )
-            total_loss += loss.item() * len(batch_y)
+            batch_X, batch_y = batch_X.to(device), batch_y.to(device)
+            logits = model(batch_X)
+            total_loss += criterion(logits, batch_y).item() * len(batch_y)
             correct += int((logits.argmax(dim=1) == batch_y).sum().item())
             sample_count += len(batch_y)
     return (
@@ -638,9 +540,6 @@ def train_gru_model(
     model_path = EXPERIMENT_ROOT / direction / "gru_model.pth"
     model_path.parent.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if device.type == "cpu":
-        # Reserve some CPU capacity for the two data-loader workers.
-        torch.set_num_threads(max(1, (os.cpu_count() or 4) // 2))
     logger.info(
         "Initializing %s GRU training pipeline on device: %s", direction, device
     )
@@ -693,73 +592,85 @@ def train_gru_model(
     if not selector_train or not selector_validation:
         raise RuntimeError("No valid GRU fit and selection datasets were prepared.")
 
-    # Reuse worker pools across epochs and shuffle fit samples globally by ticker.
-    train_loader = _make_gru_loader(selector_train, batch_size, True, device)
-    validation_loader = _make_gru_loader(
-        selector_validation,
-        batch_size,
-        False,
-        device,
-    )
     for epoch in range(epochs):
         logger.info("--- Starting Epoch %d/%d ---", epoch + 1, epochs)
         train_loss_sum = 0.0
         train_correct = 0
         train_samples = 0
 
-        model.train()
-        epoch_started = perf_counter()
-        for batch_index, (batch_X, batch_y) in enumerate(train_loader, start=1):
-            batch_X = batch_X.to(device, non_blocking=True)
-            batch_y = batch_y.to(device, non_blocking=True)
-            optimizer.zero_grad(set_to_none=True)
-            logits, loss = _forward_and_loss(model, batch_X, batch_y, criterion, device)
-            loss.backward()
-            optimizer.step()
-            actual_batch_size = len(batch_y)
-            train_loss_sum += loss.item() * actual_batch_size
-            train_correct += int((logits.argmax(dim=1) == batch_y).sum().item())
-            train_samples += actual_batch_size
-            # Long epochs report periodic progress even with global batching.
-            if batch_index % 25 == 0:
-                logger.info(
-                    "Epoch %d/%d train progress: batches=%d sequences=%d elapsed=%.1fs",
-                    epoch + 1,
-                    epochs,
-                    batch_index,
-                    train_samples,
-                    perf_counter() - epoch_started,
-                )
+        for ticker in sorted(selector_train):
+            train_dataset, _ = selector_train[ticker]
+            dataloader = DataLoader(
+                train_dataset,
+                batch_size=batch_size,
+                shuffle=True,
+                drop_last=False,
+                collate_fn=_collate_gru_samples,
+            )
 
-        if train_samples:
+            model.train()
+            ticker_loss_sum = 0.0
+            ticker_correct = 0
+            ticker_samples = 0
+
+            for batch_X, batch_y in dataloader:
+                batch_X, batch_y = batch_X.to(device), batch_y.to(device)
+
+                optimizer.zero_grad()
+                logits = model(batch_X)
+                loss = criterion(logits, batch_y)
+                loss.backward()
+                optimizer.step()
+
+                actual_batch_size = len(batch_y)
+                ticker_loss_sum += loss.item() * actual_batch_size
+                ticker_correct += int((logits.argmax(dim=1) == batch_y).sum().item())
+                ticker_samples += actual_batch_size
+
+            train_loss_sum += ticker_loss_sum
+            train_correct += ticker_correct
+            train_samples += ticker_samples
             logger.info(
-                "Epoch %d/%d train: loss=%.4f accuracy=%.3f sequences=%d",
+                "[%s] Epoch %d/%d train: loss=%.4f accuracy=%.3f sequences=%d",
+                ticker,
                 epoch + 1,
                 epochs,
-                train_loss_sum / train_samples,
-                train_correct / train_samples,
-                train_samples,
+                ticker_loss_sum / ticker_samples,
+                ticker_correct / ticker_samples,
+                ticker_samples,
             )
 
         if train_samples == 0:
             raise RuntimeError(f"No valid GRU training sequences in epoch {epoch + 1}.")
 
         # Validation rows select the epoch count; they are not used to score PPO.
-        val_loss, val_correct, val_samples = _evaluate_dataset(
-            model,
-            validation_loader,
-            criterion,
-            device,
-        )
-        val_loss_sum = val_loss * val_samples
-        logger.info(
-            "Epoch %d/%d validation: loss=%.4f accuracy=%.3f sequences=%d",
-            epoch + 1,
-            epochs,
-            val_loss,
-            val_correct / val_samples if val_samples else 0.0,
-            val_samples,
-        )
+        val_loss_sum = 0.0
+        val_correct = 0
+        val_samples = 0
+        for ticker in sorted(selector_validation):
+            val_dataset, _ = selector_validation[ticker]
+            val_loader = DataLoader(
+                val_dataset,
+                batch_size=batch_size,
+                shuffle=False,
+                drop_last=False,
+                collate_fn=_collate_gru_samples,
+            )
+            ticker_val_loss, ticker_val_correct, ticker_val_samples = _evaluate_dataset(
+                model, val_loader, criterion, device
+            )
+            val_loss_sum += ticker_val_loss * ticker_val_samples
+            val_correct += ticker_val_correct
+            val_samples += ticker_val_samples
+            logger.info(
+                "[%s] Epoch %d/%d validation: loss=%.4f accuracy=%.3f sequences=%d",
+                ticker,
+                epoch + 1,
+                epochs,
+                ticker_val_loss,
+                ticker_val_correct / ticker_val_samples,
+                ticker_val_samples,
+            )
 
         if val_samples == 0:
             raise RuntimeError("No valid GRU validation sequences were available.")
@@ -816,15 +727,7 @@ def train_gru_model(
     )
 
     # The selection model and its partitions are no longer needed after best_epoch is chosen.
-    del (
-        train_loader,
-        validation_loader,
-        selector_train,
-        selector_validation,
-        selector_partitions,
-        model,
-        optimizer,
-    )
+    del selector_train, selector_validation, selector_partitions, model, optimizer
 
     oos_metadata_parts: list[pd.DataFrame] = []
     oos_probability_parts: list[np.ndarray] = []
@@ -940,19 +843,17 @@ def train_gru_model(
         model_path,
     )
     logger.info(
-        "Saved Gemini GRU comparison streams: oos=%s final=%s",
-        oos_path,
-        final_path,
+        "Saved optimized GRU comparison streams: oos=%s final=%s", oos_path, final_path
     )
     # Release the run-level feature cache after all prediction streams are persisted.
     del final_partitions, final_model, ticker_cache
 
 
 def main() -> None:
-    """Run one isolated Gemini GRU direction from the command line."""
+    """Run one isolated GRU direction from the command line."""
     # Require an explicit side so an experiment cannot silently overwrite the other side.
     parser = argparse.ArgumentParser(
-        description="Train the Gemini-optimized GRU experiment variant."
+        description="Train the cached GRU experiment variant."
     )
     parser.add_argument("--direction", choices=("long", "short"), required=True)
     parser.add_argument("--epochs", type=int, default=MAX_EPOCHS)
