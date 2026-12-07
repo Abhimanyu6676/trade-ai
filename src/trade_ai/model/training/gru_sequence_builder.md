@@ -12,6 +12,8 @@ The shared `DEFAULT_SEQUENCE_LENGTH` is 30 candles and is used by both GRU train
 
 `latest_session_sequence()` finds the newest date present in the feature frame and returns its last `sequence_length` rows. If that date has too few valid feature rows, it returns `None`; prediction can then use LightGBM alone if available.
 
+TODO: Implement the automatic LightGBM fallback when the ensemble cannot form a full GRU sequence. Until then, the ensemble prediction raises an error when `latest_session_sequence()` returns `None`.
+
 ## Feature-history distinction
 
 Features are calculated on the full chronological history before sequence selection. Prior sessions therefore warm up higher-timeframe indicators such as the 1h EMA 50, but do not become GRU sequence steps. This avoids overnight sequence bridging without resetting indicator history each morning.

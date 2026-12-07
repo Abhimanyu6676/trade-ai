@@ -197,6 +197,8 @@ def _predict_normalized(
         list(GRU_MODEL_INPUT_COLUMNS),
         sequence_length=sequence_length,
     )
+    # TODO: Fall back to the available LightGBM specialists when the latest
+    # session lacks a full GRU sequence; update the sequence-builder note too.
     if sequence_features is None:
         raise PredictionError(
             f"Newest session has fewer than {sequence_length} valid GRU rows", 422
