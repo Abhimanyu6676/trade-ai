@@ -40,10 +40,7 @@ MAX_EPOCHS = 20
 EARLY_STOPPING_PATIENCE = 3
 EXPERIMENT_NAME = "train_gru_optimized"
 EXPERIMENT_ROOT = (
-    Path(__file__).resolve().parents[1]
-    / ".run_cache"
-    / "experiments"
-    / EXPERIMENT_NAME
+    Path(__file__).resolve().parents[1] / ".run_cache" / "experiments" / EXPERIMENT_NAME
 )
 PREDICTION_COLUMNS = ("p_stop", "p_timeout", "p_take_profit")
 KEY_COLUMNS = ("ticker", "timestamp")
@@ -300,9 +297,9 @@ def _preload_gru_ticker_cache(
         # Keep model inputs, labels, timestamps, and PPO fields, then release the full frame.
         clean_frame = feature_frame.dropna(subset=["timestamp"])
         feature_array = clean_frame[feature_cols].to_numpy(dtype=np.float32)
-        target_array = pd.to_numeric(
-            clean_frame["target"], errors="coerce"
-        ).to_numpy(dtype=np.float32)
+        target_array = pd.to_numeric(clean_frame["target"], errors="coerce").to_numpy(
+            dtype=np.float32
+        )
         dates_array = session_dates(clean_frame["timestamp"])
         timestamps = pd.to_datetime(clean_frame["timestamp"])
         metadata_frame = clean_frame[
@@ -350,7 +347,12 @@ def _collect_gru_partitions_from_cache(
     for ticker, cached in ticker_cache.items():
         # Reapply the exact row bounds and fit purge used by the original collector.
         row_indices = np.arange(len(cached.targets))
-        for name, (start_date, end_date, purge_before_end, include_metadata) in requests.items():
+        for name, (
+            start_date,
+            end_date,
+            purge_before_end,
+            include_metadata,
+        ) in requests.items():
             start_row, end_row = date_partition_row_bounds(
                 cached.timestamps,
                 start_date,
@@ -525,7 +527,7 @@ def train_gru_model(
     direction: Direction = "long",
     epochs: int = MAX_EPOCHS,
     sequence_length: int = DEFAULT_SEQUENCE_LENGTH,
-    batch_size: int = 256,
+    batch_size: int = 2048,
     learning_rate: float = 0.001,
 ):
     """Select GRU epochs, create expanding OOS forecasts, then refit for inference."""
@@ -538,7 +540,9 @@ def train_gru_model(
     model_path = EXPERIMENT_ROOT / direction / "gru_model.pth"
     model_path.parent.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    logger.info("Initializing %s GRU training pipeline on device: %s", direction, device)
+    logger.info(
+        "Initializing %s GRU training pipeline on device: %s", direction, device
+    )
 
     tickers = list(STOCK_METADATA.keys())
     feature_cols = list(GRU_MODEL_INPUT_COLUMNS)
@@ -838,7 +842,9 @@ def train_gru_model(
         best_epoch,
         model_path,
     )
-    logger.info("Saved optimized GRU comparison streams: oos=%s final=%s", oos_path, final_path)
+    logger.info(
+        "Saved optimized GRU comparison streams: oos=%s final=%s", oos_path, final_path
+    )
     # Release the run-level feature cache after all prediction streams are persisted.
     del final_partitions, final_model, ticker_cache
 
@@ -846,11 +852,13 @@ def train_gru_model(
 def main() -> None:
     """Run one isolated GRU direction from the command line."""
     # Require an explicit side so an experiment cannot silently overwrite the other side.
-    parser = argparse.ArgumentParser(description="Train the cached GRU experiment variant.")
+    parser = argparse.ArgumentParser(
+        description="Train the cached GRU experiment variant."
+    )
     parser.add_argument("--direction", choices=("long", "short"), required=True)
     parser.add_argument("--epochs", type=int, default=MAX_EPOCHS)
     parser.add_argument("--sequence-length", type=int, default=DEFAULT_SEQUENCE_LENGTH)
-    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--batch-size", type=int, default=2048)
     parser.add_argument("--learning-rate", type=float, default=0.001)
     arguments = parser.parse_args()
     direction = cast(Direction, arguments.direction)

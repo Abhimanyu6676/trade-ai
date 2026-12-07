@@ -40,10 +40,7 @@ MAX_EPOCHS = 20
 EARLY_STOPPING_PATIENCE = 3
 EXPERIMENT_NAME = "train_gru_gemini"
 EXPERIMENT_ROOT = (
-    Path(__file__).resolve().parents[1]
-    / ".run_cache"
-    / "experiments"
-    / EXPERIMENT_NAME
+    Path(__file__).resolve().parents[1] / ".run_cache" / "experiments" / EXPERIMENT_NAME
 )
 PREDICTION_COLUMNS = ("p_stop", "p_timeout", "p_take_profit")
 KEY_COLUMNS = ("ticker", "timestamp")
@@ -52,6 +49,30 @@ PROVENANCE_COLUMNS = ("fold_id", "model_training_cutoff")
 TRAIN_WINDOW_STRIDE = 4
 GEMINI_MIN_BATCH_SIZE = 2048
 GEMINI_CPU_WORKERS = 2
+
+
+def _select_cpu_amp_dtype() -> torch.dtype | None:
+    """Return torch.bfloat16 only when the CPU supports hardware AMX/AVX512 BF16."""
+    if torch.cuda.is_available():
+        return None
+    # 1. Check PyTorch's native CPU capability flag (PyTorch 2.2+)
+    is_amx_bf16 = getattr(
+        getattr(torch._C, "_cpu", None), "_is_amx_bf16_supported", None
+    )
+    if callable(is_amx_bf16) and is_amx_bf16():
+        return torch.bfloat16
+    # 2. Fallback check against Linux /proc/cpuinfo flags
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as cpuinfo:
+            flags = cpuinfo.read()
+        if "amx_bf16" in flags or "avx512_bf16" in flags:
+            return torch.bfloat16
+    except OSError:
+        pass
+    return None
+
+
+CPU_AMP_DTYPE = _select_cpu_amp_dtype()
 
 
 def _atomic_torch_save(checkpoint: dict[str, object], path: Path) -> None:
@@ -228,12 +249,15 @@ class SlidingWindowDataset(Dataset):
         labeled_windows = np.isfinite(targets_np[target_indices])
         eligible_starts = window_starts[labeled_windows]
         # Subsample only fit endpoints; validation and forecast rows retain every minute.
-        self.window_starts = eligible_starts[::stride] if stride > 1 else eligible_starts
+        self.window_starts = (
+            eligible_starts[::stride] if stride > 1 else eligible_starts
+        )
         # Resolve class indices once so DataLoader workers do not recast every label.
         self.target_indices = self.window_starts + self.seq_len - 1
         self.encoded_targets = (
-            self.targets[torch.as_tensor(self.target_indices, dtype=torch.long)]
-            .to(torch.long)
+            self.targets[torch.as_tensor(self.target_indices, dtype=torch.long)].to(
+                torch.long
+            )
             + 1
         )
 
@@ -252,7 +276,9 @@ class SlidingWindowDataset(Dataset):
         # A sequence ends at the target row and never crosses a session boundary.
         start_idx = int(self.window_starts[idx])
         # Return the pre-encoded class index with its original time-series window.
-        return self.features[start_idx : start_idx + self.seq_len], self.encoded_targets[idx]
+        return self.features[
+            start_idx : start_idx + self.seq_len
+        ], self.encoded_targets[idx]
 
     def __getitems__(self, indices: list[int]) -> GRUBatch:
         """Gather a requested minibatch with one tensor index operation."""
@@ -322,8 +348,13 @@ def _forward_and_loss(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Run one training or validation batch with CPU bfloat16 autocast when available."""
     # Keep parameters and optimizer state in float32 while autocast selects eligible CPU ops.
+    use_cpu_amp = device.type == "cpu" and CPU_AMP_DTYPE is not None
     if device.type == "cpu":
-        with torch.amp.autocast(device_type="cpu", dtype=torch.bfloat16):
+        with torch.amp.autocast(
+            device_type="cpu",
+            dtype=CPU_AMP_DTYPE or torch.bfloat16,
+            enabled=use_cpu_amp,
+        ):
             logits = model(batch_X)
             loss = criterion(logits, batch_y)
         return logits, loss
@@ -339,9 +370,14 @@ def _forward_logits(
     device: torch.device,
 ) -> torch.Tensor:
     """Run prediction with the same experimental CPU autocast mode as training."""
+    use_cpu_amp = device.type == "cpu" and CPU_AMP_DTYPE is not None
     if device.type == "cpu":
-        with torch.amp.autocast(device_type="cpu", dtype=torch.bfloat16):
-            return model(batch_X)
+        with torch.amp.autocast(
+            device_type="cpu",
+            dtype=CPU_AMP_DTYPE or torch.bfloat16,
+            enabled=use_cpu_amp,
+        ):
+            return model(batch_X).float()
     return model(batch_X)
 
 
@@ -366,9 +402,9 @@ def _preload_gru_ticker_cache(
         # Keep model inputs, labels, timestamps, and PPO fields, then release the full frame.
         clean_frame = feature_frame.dropna(subset=["timestamp"])
         feature_array = clean_frame[feature_cols].to_numpy(dtype=np.float32)
-        target_array = pd.to_numeric(
-            clean_frame["target"], errors="coerce"
-        ).to_numpy(dtype=np.float32)
+        target_array = pd.to_numeric(clean_frame["target"], errors="coerce").to_numpy(
+            dtype=np.float32
+        )
         dates_array = session_dates(clean_frame["timestamp"])
         timestamps = pd.to_datetime(clean_frame["timestamp"])
         metadata_frame = clean_frame[
@@ -416,7 +452,12 @@ def _collect_gru_partitions_from_cache(
     for ticker, cached in ticker_cache.items():
         # Reapply the exact row bounds and fit purge used by the original collector.
         row_indices = np.arange(len(cached.targets))
-        for name, (start_date, end_date, purge_before_end, include_metadata) in requests.items():
+        for name, (
+            start_date,
+            end_date,
+            purge_before_end,
+            include_metadata,
+        ) in requests.items():
             start_row, end_row = date_partition_row_bounds(
                 cached.timestamps,
                 start_date,
@@ -584,7 +625,7 @@ def train_gru_model(
     direction: Direction = "long",
     epochs: int = MAX_EPOCHS,
     sequence_length: int = DEFAULT_SEQUENCE_LENGTH,
-    batch_size: int = 256,
+    batch_size: int = 2048,
     learning_rate: float = 0.001,
 ):
     """Select GRU epochs, create expanding OOS forecasts, then refit for inference."""
@@ -600,7 +641,9 @@ def train_gru_model(
     if device.type == "cpu":
         # Reserve some CPU capacity for the two data-loader workers.
         torch.set_num_threads(max(1, (os.cpu_count() or 4) // 2))
-    logger.info("Initializing %s GRU training pipeline on device: %s", direction, device)
+    logger.info(
+        "Initializing %s GRU training pipeline on device: %s", direction, device
+    )
 
     tickers = list(STOCK_METADATA.keys())
     feature_cols = list(GRU_MODEL_INPUT_COLUMNS)
@@ -914,7 +957,7 @@ def main() -> None:
     parser.add_argument("--direction", choices=("long", "short"), required=True)
     parser.add_argument("--epochs", type=int, default=MAX_EPOCHS)
     parser.add_argument("--sequence-length", type=int, default=DEFAULT_SEQUENCE_LENGTH)
-    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--batch-size", type=int, default=2048)
     parser.add_argument("--learning-rate", type=float, default=0.001)
     arguments = parser.parse_args()
     direction = cast(Direction, arguments.direction)
