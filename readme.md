@@ -34,7 +34,7 @@ calibrated guarantees of future performance.
 
 GRU training and inference share a 30-candle sequence length. See
 [context.md](context.md) for architecture, data contracts, and known limits.
-The active trainer in `train_gru/index.py` uses cached features, globally
+The active trainer in `train_gru/main.py` uses cached features, globally
 shuffled fit batches, stride-4 fit sampling, and CPU bfloat16 when supported.
 
 ## Getting Started
@@ -86,7 +86,7 @@ trade-ai/
     │       │   ├── __init__.py       # Active GRU trainer package
     │       │   ├── gru_sequence_builder.py # Session-safe GRU windows
     │       │   ├── gru_sequence_builder.md # GRU sequence behavior
-    │       │   ├── index.py          # Active cached, Gemini-optimized GRU trainer
+    │       │   ├── main.py           # Active cached, Gemini-optimized GRU trainer
     │       │   └── index.md          # Active GRU trainer notes
     │       ├── train_lgb/
     │       │   └── index.py          # Shared directional LightGBM trainer

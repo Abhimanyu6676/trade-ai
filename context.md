@@ -118,7 +118,7 @@ logger instead of creating module-specific loggers. Python's
   episode. The holdout result is recorded but does not gate saving; the
   save/reject decision uses the policy-selection period against a flat baseline.
 - Date partitions are chronological, not random. The active trainer at
-  `train_gru/index.py` caches prepared ticker features across selector, OOS,
+  `train_gru/main.py` caches prepared ticker features across selector, OOS,
   and final partitions,
   globally shuffles fit sequences across tickers, uses a batch size of at least
   2,048, and samples fit endpoints with stride 4. Validation and prediction
@@ -268,7 +268,7 @@ logger instead of creating module-specific loggers. Python's
 - `src/trade_ai/model/training/labeling.py`: shared direction-aware barrier
   implementation; `training/rl/` joins base OOS predictions.
 - `src/trade_ai/model/training/train_lgb/index.py`,
-  `src/trade_ai/model/training/train_gru/index.py`, and
+  `src/trade_ai/model/training/train_gru/main.py`, and
   `src/trade_ai/model/training/train_rl/index.py`: base-model and PPO training
   implementations.
 - `src/trade_ai/model/training/train_master/`: execution-mode selector,

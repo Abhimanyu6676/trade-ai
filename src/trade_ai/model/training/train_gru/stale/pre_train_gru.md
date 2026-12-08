@@ -2,7 +2,7 @@
 
 These trainers were moved out of the active training package and are retained
 for historical comparison only. The active trainer is
-`trade_ai.model.training.train_gru.index`.
+`trade_ai.model.training.train_gru.main`.
 
 ## Legacy per-ticker trainer
 

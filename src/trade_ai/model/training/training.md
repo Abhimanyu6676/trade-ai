@@ -72,7 +72,7 @@ uv run python -m trade_ai.model.training.train_master.index --meta_ensemble
 ## GRU trainer
 
 The long and short wrappers, and the training coordinator, use the active GRU
-trainer in `train_gru/index.py`. It caches prepared ticker features across
+trainer in `train_gru/main.py`. It caches prepared ticker features across
 date partitions, globally shuffles fit sequences across tickers, uses a minimum
 batch size of 2,048, and takes every fourth eligible endpoint in fit
 partitions. Validation, OOS, and final-holdout sequences retain every endpoint.
@@ -85,7 +85,7 @@ checkpoints and OOS streams consumed by inference and PPO.
 Each module can be run directly for one direction:
 
 ```sh
-uv run python -m trade_ai.model.training.train_gru.index --direction long
+uv run python -m trade_ai.model.training.train_gru.main --direction long
 ```
 
 ## Training execution

@@ -37,6 +37,7 @@ from .gru_sequence_builder import (
     session_dates,
     valid_window_starts,
 )
+from .helper import CPU_AMP_DTYPE
 
 MIN_EPOCHS = 5
 MAX_EPOCHS = 20
@@ -44,30 +45,6 @@ EARLY_STOPPING_PATIENCE = 3
 TRAIN_WINDOW_STRIDE = 4
 GRU_MIN_BATCH_SIZE = 2048
 GRU_CPU_WORKERS = 2
-
-
-def _select_cpu_amp_dtype() -> torch.dtype | None:
-    """Return torch.bfloat16 only when the CPU supports hardware AMX/AVX512 BF16."""
-    if torch.cuda.is_available():
-        return None
-    # 1. Check PyTorch's native CPU capability flag (PyTorch 2.2+)
-    is_amx_bf16 = getattr(
-        getattr(torch._C, "_cpu", None), "_is_amx_bf16_supported", None
-    )
-    if callable(is_amx_bf16) and is_amx_bf16():
-        return torch.bfloat16
-    # 2. Fallback check against Linux /proc/cpuinfo flags
-    try:
-        with open("/proc/cpuinfo", encoding="utf-8") as cpuinfo:
-            flags = cpuinfo.read()
-        if "amx_bf16" in flags or "avx512_bf16" in flags:
-            return torch.bfloat16
-    except OSError:
-        pass
-    return None
-
-
-CPU_AMP_DTYPE = _select_cpu_amp_dtype()
 
 
 def _atomic_torch_save(checkpoint: dict[str, object], path: Path) -> None:
