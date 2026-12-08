@@ -8,7 +8,6 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast, get_args
 
-from trade_ai.environmentLoader import load_environment
 from trade_ai.logger import logger
 from trade_ai.model.modelTypes import BASE_MODELS, LONG_BASE_MODELS, SHORT_BASE_MODELS
 from trade_ai.model.training.train_master.helper import (
@@ -283,9 +282,6 @@ class TrainingRunner:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run either the user-facing coordinator or an internal tmux worker."""
-    # Load the repository environment for OpenAlgo and other configured services.
-    load_environment()
-
     # Use the provided arguments when called programmatically, or read the CLI arguments.
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] == "worker":

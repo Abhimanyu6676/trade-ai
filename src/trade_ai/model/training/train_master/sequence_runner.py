@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Sequence
 
-from trade_ai.environmentLoader import load_environment
 from trade_ai.logger import logger
 from trade_ai.model.modelTypes import BASE_MODELS
 from trade_ai.model.training.train_master.helper import (
@@ -208,9 +207,6 @@ class TrainingRunner:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse the training selection and run it in the current process."""
-    # Load the repository environment for OpenAlgo and other configured services.
-    load_environment()
-
     # Use the provided arguments when called programmatically, or read the CLI arguments.
     args = list(sys.argv[1:] if argv is None else argv)
     selected_options = parse_training_args(args)

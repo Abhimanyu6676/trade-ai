@@ -54,7 +54,8 @@ class TmuxJobManager:
         command = [
             sys.executable,
             "-m",
-            "trade_ai.model.training.train_master.parallel_runner",
+            "trade_ai.model.training.train_master.index",
+            "--multi-thread",
             "worker",
             *worker_arguments,
             "--status-file",

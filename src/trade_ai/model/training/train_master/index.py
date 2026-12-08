@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 
+from trade_ai.environmentLoader import load_environment
 from trade_ai.logger import logger
 from trade_ai.model.training.train_master.helper import (
     select_training_mode,
@@ -22,6 +23,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if mode is None:
         print("Training mode selection cancelled.", file=sys.stderr)
         return 1
+
+    # Load shared settings before calling either coordinator or an internal worker.
+    load_environment()
 
     # Import the normal module directly so the selected runner shares this process.
     if mode == "singleThread":

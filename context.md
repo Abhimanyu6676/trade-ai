@@ -296,7 +296,9 @@ logger instead of creating module-specific loggers. Python's
   runner; the single-thread runner does not require it.
 - `environmentLoader.py` requires `OPENALGO_API_KEY`, `OPENALGO_HOST`, and
   `TRADE_AI_CHAT_ORIGINS`, loading the repository-root `.env` while preserving
-  existing process environment values. Never store credentials in tracked files
+  existing process environment values. `train_master/index.py` loads these
+  settings before invoking either runner and also bootstraps tmux workers.
+  Never store credentials in tracked files
   or logs.
 - Install dependencies with `uv sync`; start the app with
   `uv run python src/trade_ai/app.py`.
