@@ -1,6 +1,6 @@
 # Training coordinator
 
-[`index.py`](index.py) is the command-line entry point. It loads repository
+[`main.py`](main.py) is the command-line entry point. It loads repository
 environment settings, selects a runner, parses the requested stages, then
 dispatches the work. Use the
 [training lifecycle guide](../training.md) for the full stage order and failure
@@ -23,7 +23,7 @@ The coordinator registers direction-specific wrappers from
 [`train_long_gru.py`](../long/train_long_gru.py),
 [`train_short_lgb.py`](../short/train_short_lgb.py), and
 [`train_short_gru.py`](../short/train_short_gru.py), then dispatches the shared
-PPO trainer from [`train_rl/index.py`](../train_rl/index.py). The wrappers keep
+PPO trainer from [`train_rl/main.py`](../train_rl/main.py). The wrappers keep
 direction-specific artifacts isolated while reusing the shared model-family
 implementations.
 

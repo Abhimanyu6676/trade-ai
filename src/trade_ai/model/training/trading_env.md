@@ -3,7 +3,7 @@
 [`trading_env.py`](trading_env.py) defines the observation and action contract
 used by PPO training and inference. The end-to-end PPO training stages are in
 the [training lifecycle guide](training.md), with trainer selection details in
-[`train_rl/index.md`](train_rl/index.md).
+[`train_rl/main.md`](train_rl/main.md).
 
 ## Observation
 

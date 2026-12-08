@@ -8,7 +8,7 @@ Last reviewed: 2026-12-08.
 
 - Read this file first, then [context.md](context.md) for project flow and layer responsibilities. After that, inspect only source files relevant to the task.
 - Use [readme.md](readme.md) for the user-facing summary, setup, startup, and top-level structure.
-- Before refactoring training code, read [training.md](src/trade_ai/model/training/training.md) and the affected module's notes, such as [train_master](src/trade_ai/model/training/train_master/index.md), [LightGBM](src/trade_ai/model/training/train_lgb/index.md), [GRU](src/trade_ai/model/training/train_gru/main.md), or [PPO](src/trade_ai/model/training/train_rl/index.md).
+- Before refactoring training code, read [training.md](src/trade_ai/model/training/training.md) and the affected module's notes, such as [train_master](src/trade_ai/model/training/train_master/main.md), [LightGBM](src/trade_ai/model/training/train_lgb/main.md), [GRU](src/trade_ai/model/training/train_gru/main.md), or [PPO](src/trade_ai/model/training/train_rl/main.md).
 - Before refactoring feature code, read [features.md](src/trade_ai/model/features.md) and any other relevant feature notes.
 - Treat [features.md](src/trade_ai/model/features.md) as the source of truth for feature rules, scaling notes, per-model input counts, and complete feature lists.
 

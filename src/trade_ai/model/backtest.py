@@ -14,7 +14,7 @@ from stable_baselines3 import PPO
 from trade_ai.config.trading_config import RL_MODEL_PATH
 from trade_ai.logger import logger
 from trade_ai.model.training.trading_env import MetaTradingEnv
-from trade_ai.model.training.train_rl.index import _evaluate_all_episodes
+from trade_ai.model.training.train_rl.main import _evaluate_all_episodes
 
 
 def run_backtest(

@@ -17,7 +17,7 @@ does not place trades.
   hidden size of 64, and a three-class output layer.
 - The model manager exposes unload, backup, in-memory access, and checkpoint
   reload operations. The training coordinator
-  ([`train_master/index.py`](training/train_master/index.py)) runs separately
+  ([`train_master/main.py`](training/train_master/main.py)) runs separately
   and does not manage serving models; deploy artifacts to the inference host.
 
 ## Inference flow

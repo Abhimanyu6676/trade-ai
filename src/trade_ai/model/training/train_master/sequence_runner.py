@@ -199,7 +199,7 @@ class TrainingRunner:
     def _train_meta_agent(self) -> bool:
         """Train the shared PPO policy using current specialist predictions."""
         # Import the PPO stack only when its training stage is selected.
-        from trade_ai.model.training.train_rl.index import train_meta_agent
+        from trade_ai.model.training.train_rl.main import train_meta_agent
 
         trained = train_meta_agent()
         if not trained:

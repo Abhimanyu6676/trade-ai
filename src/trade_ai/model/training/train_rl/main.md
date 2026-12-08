@@ -1,6 +1,6 @@
 # PPO trainer
 
-[`index.py`](index.py) trains one policy over the four frozen directional
+[`main.py`](main.py) trains one policy over the four frozen directional
 specialists. The complete order of training stages is in the
 [training lifecycle guide](../training.md); observation and action meanings
 are in the [trading environment notes](../trading_env.md).

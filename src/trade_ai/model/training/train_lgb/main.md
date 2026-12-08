@@ -1,6 +1,6 @@
 # LightGBM trainer
 
-[`index.py`](index.py) contains the shared `LGB_TrainingClass` used for both
+[`main.py`](main.py) contains the shared `LGB_TrainingClass` used for both
 directions. [`train_long_lgb.py`](../long/train_long_lgb.py) and
 [`train_short_lgb.py`](../short/train_short_lgb.py) bind direction-specific
 labels and artifact paths. The

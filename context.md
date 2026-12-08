@@ -30,9 +30,9 @@ model inputs. See [features.md](src/trade_ai/model/features.md) for the input
 rules and [prediction_engine.md](src/trade_ai/model/prediction_engine.md) for
 inference behavior.
 
-Training-stage implementation notes: [LightGBM](src/trade_ai/model/training/train_lgb/index.md),
+Training-stage implementation notes: [LightGBM](src/trade_ai/model/training/train_lgb/main.md),
 [GRU](src/trade_ai/model/training/train_gru/main.md), and
-[PPO](src/trade_ai/model/training/train_rl/index.md). The complete lifecycle
+[PPO](src/trade_ai/model/training/train_rl/main.md). The complete lifecycle
 and stage order remain in the [training guide](src/trade_ai/model/training/training.md).
 
 See the [server guide](src/trade_ai/server/server.md) for endpoint contracts.

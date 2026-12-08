@@ -25,9 +25,9 @@ in manifests. Feature definitions and scaling rules belong in
 
 ## Run training
 
-[`train_master/index.py`](train_master/index.py) parses runner mode and stage
+[`train_master/main.py`](train_master/main.py) parses runner mode and stage
 choices, loads the environment, then dispatches work. Its stable component map
-is in the [coordinator notes](train_master/index.md). Interactive sessions ask
+is in the [coordinator notes](train_master/main.md). Interactive sessions ask
 for mode and stages. Non-interactive runs default to single-thread; use
 `--single-thread` or `--multi-thread` to choose explicitly.
 
@@ -38,14 +38,14 @@ cancelled selections exit without starting a stage.
 
 ```sh
 # Download missing history, train all four specialists, then train PPO.
-uv run python -m trade_ai.model.training.train_master.index --all
+uv run python -m trade_ai.model.training.train_master.main --all
 
 # Run those stages with tmux workers.
-uv run python -m trade_ai.model.training.train_master.index --multi-thread --all
+uv run python -m trade_ai.model.training.train_master.main --multi-thread --all
 
 # Train one specialist or PPO using existing history and OOS artifacts.
-uv run python -m trade_ai.model.training.train_master.index --short_gru
-uv run python -m trade_ai.model.training.train_master.index --meta_ensemble
+uv run python -m trade_ai.model.training.train_master.main --short_gru
+uv run python -m trade_ai.model.training.train_master.main --meta_ensemble
 ```
 
 Use `--download` with model flags to fetch missing data before training. The
@@ -58,7 +58,7 @@ collecting stage results after the connection closes:
 tmux new -s trade-ai-training
 
 # Run the coordinator in that session.
-uv run python -m trade_ai.model.training.train_master.index --multi-thread --all
+uv run python -m trade_ai.model.training.train_master.main --multi-thread --all
 ```
 
 Detach with `Ctrl+B`, then `D`; reconnect with `tmux attach -t trade-ai-training`.
@@ -97,7 +97,7 @@ boundaries and context rows.
 ## Specialist stages
 
 Long and short wrappers bind direction while sharing each model-family trainer:
-[LightGBM](train_lgb/index.md) and [GRU](train_gru/main.md). Each specialist
+[LightGBM](train_lgb/main.md) and [GRU](train_gru/main.md). Each specialist
 selects its training settings on chronological validation data, then creates a
 fresh model for each OOS fold using only earlier dates. After OOS generation,
 it refits before the final holdout with the selected rounds or epoch fixed.
@@ -114,7 +114,7 @@ mismatched streams.
 PPO fits on the earlier 80% of OOS sessions and selects its policy on the later
 20%. It saves a candidate only when selection reward beats the flat baseline.
 It then reports results on available final-holdout episodes; that report does
-not gate saving. The [PPO trainer notes](train_rl/index.md) describe checkpoint
+not gate saving. The [PPO trainer notes](train_rl/main.md) describe checkpoint
 selection and validation. The [simulation contract](trading_env.md) documents
 observations, actions, and reward assumptions.
 
@@ -138,7 +138,7 @@ and peer specialists continue after a failure. PPO runs only after selected
 base stages succeed. A PPO-only command uses current OOS files. The coordinator
 returns failure if a required stage fails.
 
-Tmux workers are bootstrapped through [`train_master/index.py`](train_master/index.py)
+Tmux workers are bootstrapped through [`train_master/main.py`](train_master/main.py)
 so they load the repository environment before dispatch. Each worker writes
 its exit status even when a stage fails; the parent collects results from all
 workers. Running the coordinator itself inside tmux lets it continue waiting
