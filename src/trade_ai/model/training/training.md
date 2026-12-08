@@ -71,10 +71,10 @@ uv run python -m trade_ai.model.training.train_master --meta_ensemble
 
 ## GRU trainer variants
 
-The long and short wrappers, and the training coordinator, use
-`train_gru.py` as the active GRU trainer. It caches prepared ticker features
-across date partitions, globally shuffles fit sequences across tickers, uses a
-minimum batch size of 2,048, and takes every fourth eligible endpoint in fit
+The long and short wrappers, and the training coordinator, use the active GRU
+trainer in `train_gru/index.py`. It caches prepared ticker features across
+date partitions, globally shuffles fit sequences across tickers, uses a minimum
+batch size of 2,048, and takes every fourth eligible endpoint in fit
 partitions. Validation, OOS, and final-holdout sequences retain every endpoint.
 On CPU, it uses two persistent data-loader workers, caps PyTorch intra-op
 threads at half the available logical CPUs, and enables bfloat16 autocast only
@@ -84,8 +84,8 @@ checkpoints and OOS streams consumed by inference and PPO.
 
 `train_gru_legacy.py` preserves the prior per-ticker, stride-1, float32 training
 path with a default batch size of 256. It writes to the same standard artifact
-paths as `train_gru.py`, so running either trainer replaces that direction's
-checkpoint and prediction streams.
+paths as the active GRU trainer, so running either trainer replaces that
+direction's checkpoint and prediction streams.
 
 `train_gru_mild_optmized.py` caches prepared features and uses vectorized window
 fetching while keeping stride 1 and float32 execution. Its default batch size
@@ -95,7 +95,7 @@ is 2,048, and its outputs stay under
 Each module can be run directly for one direction:
 
 ```sh
-uv run python -m trade_ai.model.training.train_gru --direction long
+uv run python -m trade_ai.model.training.train_gru.index --direction long
 uv run python -m trade_ai.model.training.train_gru_legacy --direction long
 uv run python -m trade_ai.model.training.train_gru_mild_optmized --direction long
 ```

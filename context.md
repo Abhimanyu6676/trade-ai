@@ -117,8 +117,9 @@ logger instead of creating module-specific loggers. Python's
   the newest 10% final holdout, evaluating every available ticker/session
   episode. The holdout result is recorded but does not gate saving; the
   save/reject decision uses the policy-selection period against a flat baseline.
-- Date partitions are chronological, not random. The active `train_gru.py`
-  caches prepared ticker features across selector, OOS, and final partitions,
+- Date partitions are chronological, not random. The active trainer at
+  `train_gru/index.py` caches prepared ticker features across selector, OOS,
+  and final partitions,
   globally shuffles fit sequences across tickers, uses a batch size of at least
   2,048, and samples fit endpoints with stride 4. Validation and prediction
   partitions use stride 1. CPU runs use two persistent data-loader workers,
@@ -267,7 +268,8 @@ logger instead of creating module-specific loggers. Python's
   trainer entry points, and directional simulator wrappers.
 - `src/trade_ai/model/training/labeling.py`: shared direction-aware barrier
   implementation; `training/rl/` joins base OOS predictions.
-- `src/trade_ai/model/training/train_lgb.py`, `train_gru.py`,
+- `src/trade_ai/model/training/train_lgb.py` and
+  `src/trade_ai/model/training/train_gru/index.py`, plus
   `train_gru_legacy.py`, `train_gru_mild_optmized.py`, and `train_rl.py`:
   base-model and PPO training implementations, including the two retained GRU
   comparison variants.
