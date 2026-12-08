@@ -163,15 +163,16 @@ logger instead of creating module-specific loggers. Python's
   initial no-data chunks are skipped until history begins; any empty/no-data
   chunk afterward rejects the whole download to prevent gaps. Failed downloads
   are not cached, and successful history caches are not automatically refreshed.
-- `training/train_master/index.py` asks whether to use the single-thread or
-  multi-thread runner, then calls the selected runner's `main()` with the
-  remaining training flags in the same process. Interactive runs show the mode
-  selector; non-interactive runs accept `--single-thread` or `--multi-thread`,
-  defaulting to multi-thread when neither is supplied.
+- `training/train_master/index.py` loads the environment, selects a
+  single-thread or multi-thread mode, parses the training stages, and invokes
+  the selected coordinator in the same process. Tmux worker commands also enter
+  through this module and are forwarded to the parallel worker dispatcher.
+  Interactive runs show the mode selector; non-interactive runs accept
+  `--single-thread` or `--multi-thread`, defaulting to single-thread.
   `training/train_master/parallel_runner.py` loads the
   repository environment, parses model flags with
-  `training/train_master/helper.py`, stores long and short model selections in
-  separate typed tuples, and coordinates selected stages in tmux worker
+  `training/train_master/selector_helper.py`, stores long and short model
+  selections in separate typed tuples, and coordinates selected stages in tmux worker
   sessions. In an interactive terminal, the training selector always opens and
   preselects explicit flags for confirmation; non-interactive invocations use
   explicit flags directly. Canceling or confirming an empty selection exits
@@ -304,7 +305,7 @@ logger instead of creating module-specific loggers. Python's
   `uv run python src/trade_ai/app.py`.
 - Train using `uv run python -m trade_ai.model.training.train_master.index --all` or
   another model flag. Interactive runs ask for an execution mode;
-  non-interactive runs default to multi-thread.
+  non-interactive runs default to single-thread.
 - Download missing training data with `uv run python -m trade_ai.model.training.train_master.index --download`.
 - No test command is configured in `pyproject.toml`; do not add or run tests
   unless requested.

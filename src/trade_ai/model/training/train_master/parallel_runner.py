@@ -8,17 +8,19 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast, get_args
 
+from trade_ai.environmentLoader import load_environment
 from trade_ai.logger import logger
 from trade_ai.model.modelTypes import BASE_MODELS, LONG_BASE_MODELS, SHORT_BASE_MODELS
-from trade_ai.model.training.train_master.helper import (
+from trade_ai.model.training.train_master.selector_helper import (
     TrainingCommand,
-    _literal_string_values,
-    log_duration,
-    parse_training_args,
     parse_training_command,
-    safe_stage,
 )
 from trade_ai.model.training.train_master.tmux_helper import TmuxJob, TmuxJobManager
+from trade_ai.model.training.train_master.util import (
+    literal_to_string_values,
+    log_duration,
+    safe_stage,
+)
 
 MODEL_TRAINERS: dict[BASE_MODELS, Callable[[], bool]] = {}
 
@@ -81,7 +83,7 @@ def _run_short_gru() -> bool:
 
 def _validate_registered_trainers() -> None:
     """Fail fast at import time if any BASE_MODELS member lacks a trainer."""
-    expected_models = set(_literal_string_values(BASE_MODELS))
+    expected_models = set(literal_to_string_values(BASE_MODELS))
     missing_models = sorted(expected_models - MODEL_TRAINERS.keys())
     if missing_models:
         raise RuntimeError(
@@ -283,12 +285,15 @@ class TrainingRunner:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run either the user-facing coordinator or an internal tmux worker."""
     # Use the provided arguments when called programmatically, or read the CLI arguments.
+
+    # Load shared settings before calling either coordinator or an internal worker.
+    load_environment()
+
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] == "worker":
         return _run_worker(args[1:])
 
-    selected_options = parse_training_args(args)
-    command = parse_training_command(selected_options or [])
+    command = parse_training_command(args)
     if command is None:
         print("Select at least one training option.", file=sys.stderr)
         return 1
@@ -306,7 +311,7 @@ def _run_worker(argv: Sequence[str]) -> int:
     parser.add_argument("--status-file", type=Path, required=True)
     parser.add_argument("--direction", choices=("Long", "Short"))
     parser.add_argument(
-        "--models", nargs="*", choices=_literal_string_values(BASE_MODELS)
+        "--models", nargs="*", choices=literal_to_string_values(BASE_MODELS)
     )
     args = parser.parse_args(list(argv))
     status = 2

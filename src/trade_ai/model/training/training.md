@@ -39,7 +39,7 @@ PPO artifacts must all be retrained before prediction resumes.
 
 ## Training selectors
 
-`train_master/helper.py` supports these model and download flags:
+`train_master/selector_helper.py` supports these model and download flags:
 `--long_lgb`, `--long_gru`, `--short_lgb`, `--short_gru`, `--meta_ensemble`,
 `--download`, and `--all`. In an interactive terminal, the CLI opens a
 multi-option selector after the execution mode is chosen; any model flags
@@ -51,7 +51,7 @@ Use `--download` with model flags to request the download step alongside selecte
 training stages. The public `train_master/index.py` entry point first asks whether to
 use single-thread or multi-thread execution, then forwards the training flags to
 that runner. In a non-interactive terminal, use `--single-thread` or
-`--multi-thread`; with neither flag, multi-thread execution remains the default.
+`--multi-thread`; with neither flag, single-thread execution is the default.
 The command stores long and short specialist selections in separate typed tuples.
 Canceling either selector or confirming an empty training selection exits without
 starting a stage.
@@ -91,8 +91,8 @@ uv run python -m trade_ai.model.training.train_gru.index --direction long
 ## Training execution
 
 `train_master/parallel_runner.py` is the parallel parent coordinator. The
-short `train_master/index.py` entry point selects the single-thread or multi-thread runner
-and passes through the training options. The multi-thread runner starts selected
+short `train_master/index.py` entry point selects a runner, parses the training
+options, and invokes its coordinator in the same process. The multi-thread runner starts selected
 stages in separate detached tmux sessions, each with its own log and exit-status file under
 `.run_cache/training-logs/<run-id>/`. A worker command dispatches to the existing
 download, direction-group, or PPO stage function. Logs are also piped through

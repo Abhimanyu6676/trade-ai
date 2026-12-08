@@ -139,7 +139,7 @@ uv run python -m trade_ai.model.training.train_master.index --multi-thread --all
 
 The `train_master/index.py` entry point asks for a runner in an interactive terminal.
 Use `--multi-thread` or `--single-thread` to select it without a prompt. In
-non-interactive runs with no mode flag, multi-thread execution is the default.
+non-interactive runs with no mode flag, single-thread execution is the default.
 
 To run the stages sequentially without per-stage tmux workers:
 

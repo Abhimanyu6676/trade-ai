@@ -5,14 +5,16 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Sequence
 
+from trade_ai.environmentLoader import load_environment
 from trade_ai.logger import logger
 from trade_ai.model.modelTypes import BASE_MODELS
-from trade_ai.model.training.train_master.helper import (
+from trade_ai.model.training.train_master.selector_helper import (
     TrainingCommand,
-    _literal_string_values,
-    log_duration,
-    parse_training_args,
     parse_training_command,
+)
+from trade_ai.model.training.train_master.util import (
+    literal_to_string_values,
+    log_duration,
     safe_stage,
 )
 
@@ -77,7 +79,7 @@ def _run_short_gru() -> bool:
 
 def _validate_registered_trainers() -> None:
     """Fail fast at import time if any BASE_MODELS member lacks a trainer."""
-    expected_models = set(_literal_string_values(BASE_MODELS))
+    expected_models = set(literal_to_string_values(BASE_MODELS))
     missing_models = sorted(expected_models - MODEL_TRAINERS.keys())
     if missing_models:
         raise RuntimeError(
@@ -207,10 +209,14 @@ class TrainingRunner:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse the training selection and run it in the current process."""
+
+    # Load shared settings before calling either coordinator or an internal worker.
+    load_environment()
+
     # Use the provided arguments when called programmatically, or read the CLI arguments.
     args = list(sys.argv[1:] if argv is None else argv)
-    selected_options = parse_training_args(args)
-    command = parse_training_command(selected_options or [])
+    command = parse_training_command(args or [])
+
     if command is None:
         print("Select at least one training option.", file=sys.stderr)
         return 1

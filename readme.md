@@ -97,7 +97,8 @@ trade-ai/
     │       ├── train_master/
     │       │   ├── __init__.py       # Training CLI package
     │       │   ├── index.py          # Training mode selector
-    │       │   ├── helper.py         # Shared training option selection
+    │       │   ├── selector_helper.py # Training mode and stage selection
+    │       │   ├── util.py            # Shared decorators and Literal helpers
     │       │   ├── parallel_runner.py # tmux training coordinator
     │       │   ├── sequence_runner.py # Sequential training coordinator
     │       │   └── tmux_helper.py   # tmux worker lifecycle
