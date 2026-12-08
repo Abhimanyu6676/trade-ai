@@ -53,7 +53,8 @@ class TmuxJobManager:
         # The Python worker writes its exit code; tee keeps the same output visible in tmux.
         command = [
             sys.executable,
-            str(Path(__file__).with_name("parallel_runner.py.py")),
+            "-m",
+            "trade_ai.model.training.train_master.parallel_runner",
             "worker",
             *worker_arguments,
             "--status-file",

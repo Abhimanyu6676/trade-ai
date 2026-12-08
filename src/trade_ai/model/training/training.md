@@ -90,7 +90,7 @@ uv run python -m trade_ai.model.training.train_gru.index --direction long
 
 ## Training execution
 
-`train_master/parallel_runner.py.py` is the parallel parent coordinator. The
+`train_master/parallel_runner.py` is the parallel parent coordinator. The
 short `train_master/index.py` entry point selects the single-thread or multi-thread runner
 and passes through the training options. The multi-thread runner starts selected
 stages in separate detached tmux sessions, each with its own log and exit-status file under

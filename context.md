@@ -164,10 +164,11 @@ logger instead of creating module-specific loggers. Python's
   chunk afterward rejects the whole download to prevent gaps. Failed downloads
   are not cached, and successful history caches are not automatically refreshed.
 - `training/train_master/index.py` asks whether to use the single-thread or
-  multi-thread runner, then launches the selected module with the remaining
-  training flags. Interactive runs show the mode selector; non-interactive runs
-  accept `--single-thread` or `--multi-thread`, defaulting to multi-thread when
-  neither is supplied. `training/train_master/parallel_runner.py.py` loads the
+  multi-thread runner, then calls the selected runner's `main()` with the
+  remaining training flags in the same process. Interactive runs show the mode
+  selector; non-interactive runs accept `--single-thread` or `--multi-thread`,
+  defaulting to multi-thread when neither is supplied.
+  `training/train_master/parallel_runner.py` loads the
   repository environment, parses model flags with
   `training/train_master/helper.py`, stores long and short model selections in
   separate typed tuples, and coordinates selected stages in tmux worker

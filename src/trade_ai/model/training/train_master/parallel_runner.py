@@ -1,5 +1,3 @@
-# Ruff's module-name rule cannot represent the requested double .py suffix.
-# ruff: noqa: N999
 """Coordinate selected model-training stages through tmux workers."""
 
 from __future__ import annotations
