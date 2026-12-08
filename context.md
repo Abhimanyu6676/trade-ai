@@ -127,10 +127,6 @@ logger instead of creating module-specific loggers. Python's
   bfloat16 autocast only when CPU support is detected. These fit-sampling and
   batching changes can change optimization and accuracy; they do not move rows
   across date splits.
-- `train_gru_legacy.py` keeps the previous per-ticker, stride-1, float32 path
-  with a default batch size of 256. `train_gru_mild_optmized.py` caches prepared
-  features and vectorizes window fetching, while retaining stride 1 and
-  float32; it defaults to batch size 2,048 and writes to an experiment directory.
 - LightGBM's bagging and feature-fraction settings sample during fitting, and
   PPO samples ticker/session episodes only within its fit partition. Neither
   changes which dates belong to fit, selection, OOS, or holdout.
@@ -262,17 +258,17 @@ logger instead of creating module-specific loggers. Python's
 
 - `src/trade_ai/config/trading_config.py`: trading schema, label barriers,
   simulator assumptions, and artifact directories.
-- `src/trade_ai/model/features.py` and `model/training/gru_sequence_builder.py`:
+- `src/trade_ai/model/features.py` and
+  `model/training/train_gru/gru_sequence_builder.py`:
   feature schemas and same-session GRU sequence helpers.
 - `src/trade_ai/model/training/long/` and `short/`: directional labels,
   trainer entry points, and directional simulator wrappers.
 - `src/trade_ai/model/training/labeling.py`: shared direction-aware barrier
   implementation; `training/rl/` joins base OOS predictions.
-- `src/trade_ai/model/training/train_lgb.py` and
-  `src/trade_ai/model/training/train_gru/index.py`, plus
-  `train_gru_legacy.py`, `train_gru_mild_optmized.py`, and `train_rl.py`:
-  base-model and PPO training implementations, including the two retained GRU
-  comparison variants.
+- `src/trade_ai/model/training/train_lgb.py`,
+  `src/trade_ai/model/training/train_gru/index.py`, and
+  `src/trade_ai/model/training/train_rl.py`: base-model and PPO training
+  implementations.
 - `src/trade_ai/model/training/train_master.py`: execution-mode selector and
   runner launcher; `train_master_singleThread.py` and
   `train_master_multiThread.py`: sequential and tmux-based training runners;

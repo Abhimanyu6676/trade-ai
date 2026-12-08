@@ -59,7 +59,7 @@ not apply.
 
 ## Current limitations
 
-- GRU training and app inference use the shared `DEFAULT_SEQUENCE_LENGTH` of 30 candles, defined in `training/gru_sequence_builder.py`.
+- GRU training and app inference use the shared `DEFAULT_SEQUENCE_LENGTH` of 30 candles, defined in `training/train_gru/gru_sequence_builder.py`.
 - Session grouping uses calendar date. It does not enforce exchange hours or exact one-minute timestamp continuity.
 - The history store requires every expected exchange trading date and logs observed intraday gaps over one minute. It does not synthesize candles for missing intervals because those intervals may have had no trades.
 - Confidence is a specialist probability, not a calibrated guarantee.

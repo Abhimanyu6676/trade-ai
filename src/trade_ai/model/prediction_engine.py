@@ -27,11 +27,11 @@ from .features import (
     compute_normalized_features,
 )
 from .models import GRUTradingBrain, get_model_manager
-from .training.gru_sequence_builder import (
+from .training.trading_env import UNIFIED_ACTIONS, build_meta_observation
+from .training.train_gru.gru_sequence_builder import (
     DEFAULT_SEQUENCE_LENGTH,
     latest_session_sequence,
 )
-from .training.trading_env import UNIFIED_ACTIONS, build_meta_observation
 
 MAX_PREDICTION_LOOKBACK_SESSIONS = 90
 

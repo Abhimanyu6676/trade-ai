@@ -36,8 +36,6 @@ GRU training and inference share a 30-candle sequence length. See
 [context.md](context.md) for architecture, data contracts, and known limits.
 The active trainer in `train_gru/index.py` uses cached features, globally
 shuffled fit batches, stride-4 fit sampling, and CPU bfloat16 when supported.
-The earlier trainer and a stride-1 cached alternative remain available as
-`train_gru_legacy.py` and `train_gru_mild_optmized.py`.
 
 ## Getting Started
 
@@ -86,9 +84,10 @@ trade-ai/
     │       ├── rl/                   # OOS predictions and PPO support
     │       ├── train_gru/
     │       │   ├── __init__.py       # Active GRU trainer package
-    │       │   └── index.py          # Active cached, Gemini-optimized GRU trainer
-    │       ├── train_gru_legacy.py   # Previous per-ticker GRU trainer
-    │       ├── train_gru_mild_optmized.py # Cached stride-1 GRU alternative
+    │       │   ├── gru_sequence_builder.py # Session-safe GRU windows
+    │       │   ├── gru_sequence_builder.md # GRU sequence behavior
+    │       │   ├── index.py          # Active cached, Gemini-optimized GRU trainer
+    │       │   └── index.md          # Active GRU trainer notes
     │       ├── train_lgb.py          # Shared directional LightGBM trainer
     │       ├── train_rl.py           # Unified PPO training
     │       ├── trading_env.py        # Historical PPO environment

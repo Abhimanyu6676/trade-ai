@@ -1,6 +1,6 @@
 # Session-Safe GRU Sequences
 
-Implementation: `gru_sequence_builder.py`, used by `train_gru/index.py` and `../prediction_engine.py`.
+Implementation: `gru_sequence_builder.py`, used by `index.py` and `../../prediction_engine.py`.
 
 The shared `DEFAULT_SEQUENCE_LENGTH` is 30 candles and is used by both GRU training and app inference.
 
