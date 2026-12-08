@@ -2,7 +2,7 @@
 
 ## Server
 
-`app.py` loads four directional base models and the unified PPO policy, then
+[`app.py`](../app.py) loads four directional base models and the unified PPO policy, then
 runs Uvicorn on port `3010` in the main process. Prediction requests fetch
 candles, compute the four model forecasts, and run the policy in the API
 process. Synchronous SDK calls and CPU-heavy prediction work are offloaded to
@@ -34,14 +34,14 @@ All endpoint responses use `UniversalServerResponse[intent, eventType,
 responseDataType, errorDataType]`. Successful responses populate
 `data.data`; errors populate `data.error` and leave `data.data` null. Endpoint
 validation errors use the same envelope and event type with HTTP 422. The
-backend event values are defined in `model/modelTypes.py`,
-`openalgo/openalgoTypes.py`, and `universalTypes.py`; keep the chat's response
+backend event values are defined in [`modelTypes.py`](../model/modelTypes.py),
+[`openalgoTypes.py`](../openalgo/openalgoTypes.py), and [`universalTypes.py`](../universalTypes.py); keep the chat's response
 discriminators aligned with them until a shared event-types module is added.
 
-`serverTypes.py` owns the generic response envelope. Keep module-related types
+[`serverTypes.py`](serverTypes.py) owns the generic response envelope. Keep module-related types
 in their module's `*Types.py` file and import them into routes as needed;
 OpenAlgo candle data and the validated `OhlcvCandle` model for caller-supplied
-prediction candles live in `openalgo/openalgoTypes.py`. Route-specific
+prediction candles live in [`openalgoTypes.py`](../openalgo/openalgoTypes.py). Route-specific
 response contracts are defined with their routes. Errors are strings for the
 current endpoints.
 

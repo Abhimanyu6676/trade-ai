@@ -1,116 +1,92 @@
 # trade-ai
 
-`trade-ai` forecasts long and short trade outcomes from one-minute OHLCV
-candles. It fetches history through OpenAlgo, calculates multi-timeframe
-features, and runs four three-class specialists (long/short LightGBM and GRU)
-through one PPO meta-agent. FastAPI exposes prediction, history, and
-analyser-status endpoints using a typed `UniversalServerResponse` envelope.
+`trade-ai` builds intraday forecasts from one-minute candles and serves decision
+signals through a FastAPI service. It does not place or manage broker orders.
 
-The service returns a decision signal and position-size suggestion. It does not
-submit or manage broker orders. Model probabilities and confidence are not
-calibrated guarantees of future performance.
+## Requirements
 
-## Pipeline
+- Python 3.14 or newer and [`uv`](https://docs.astral.sh/uv/).
+- An OpenAlgo endpoint and API key for market history.
+- On Debian or Ubuntu, `libgomp1` for LightGBM.
 
-1. **Data ingestion:** OpenAlgo supplies one-minute candle history. Inference
-   includes at least 30 prior trading sessions, sorts candles chronologically,
-   resolves duplicates in favor of later rows, and accepts at most 25,000
-   caller-supplied candles.
-2. **Feature engineering:** Both directions use shared multi-timeframe returns,
-   RSI, ATR, EMA-distance, FVG, sweep, and volatility-ratio features. Raw OHLCV
-   values remain calculation inputs and are excluded from model inputs.
-3. **Labeling:** Long and short use mirrored +1%/−0.5% and −1%/+0.5% barriers.
-   Labels are trade-relative: `-1` stop loss, `0` timeout, `1` take profit.
-4. **Training:** All configured tickers with usable history share chronological
-   55/15/20/10 fitting, selection, walk-forward OOS, and final-holdout periods.
-   The PPO meta-agent trains and selects on frozen base-model OOS forecasts;
-   its final-holdout report does not decide whether the policy is saved.
-5. **Inference:** The meta-agent receives all four probability vectors, their
-   agreement, volatility, and optional portfolio state. It selects flat, long,
-   or short exposure, a size multiplier, and a bracket multiplier of 0.75,
-   1.0, or 1.25. The bracket multiplier scales both the baseline target and
-   stop by the same amount, preserving the 2:1 ratio used by the labels. ATR
-   is relative volatility context and does not define the bracket distances.
+## Setup and start
 
-GRU training and inference share a 30-candle sequence length. See
-[context.md](context.md) for architecture, data contracts, and known limits.
-The active trainer in `train_gru/main.py` uses cached features, globally
-shuffled fit batches, stride-4 fit sampling, and CPU bfloat16 when supported.
+Run commands from the repository root. Create a local `.env` file with the
+application settings below. Shell environment values take precedence over
+values from `.env`.
+The app loads this file automatically and requires all three settings to be
+nonblank.
 
-## Getting Started
+```dotenv
+# OpenAlgo connection used to load market history.
+OPENALGO_API_KEY=your-api-key
+OPENALGO_HOST=https://your-openalgo-host
 
-See [setup-start.md](setup-start.md) for requirements, dependency setup,
-environment configuration, startup, training, and troubleshooting.
+# Allowed browser origins for the sibling trade-ai-chat application.
+TRADE_AI_CHAT_ORIGINS=http://localhost:3011,http://127.0.0.1:3011
+```
 
-Quick commands from the repository root:
+Install dependencies from [`pyproject.toml`](pyproject.toml) and
+[`uv.lock`](uv.lock), then start the API:
 
 ```sh
+# Create or update the project environment from pyproject.toml and uv.lock.
 uv sync
+
+# Start the FastAPI application on port 3010.
 uv run python src/trade_ai/app.py
 ```
 
-Multi-thread training requires `tmux`; single-thread training does not. To keep
-the multi-thread coordinator running if you disconnect, start it in tmux:
+Train compatible model artifacts before requesting predictions. The default
+meta-ensemble needs the four specialist models and PPO policy. Follow the
+[training guide](src/trade_ai/model/training/training.md) before the first
+prediction; the server can start without artifacts, but prediction requests
+return HTTP 503 until compatible artifacts are available.
+
+For code reloads during development, run:
 
 ```sh
-tmux new -s trade-ai-training
-uv run python -m trade_ai.model.training.train_master.index --multi-thread --all
+# Reload changed application modules while the server is running.
+uv run jurigged --watch src/ -v src/trade_ai/app.py
 ```
 
-Detach with `Ctrl+B`, then `D`; see [setup-start.md](setup-start.md) for
-training selections and reconnect instructions.
+If `nodemon` is installed globally, running `nodemon` from the repository root
+uses the settings in [`nodemon.json`](nodemon.json).
 
-## Project Structure
+If LightGBM reports that `libgomp.so.1` is missing on Debian or Ubuntu, install
+the OpenMP runtime with `sudo apt-get install -y libgomp1`. If the host mounts
+its temporary directory with `noexec`, use a repository-local cache:
+
+```sh
+# Keep temporary files and package cache in an executable repository directory.
+mkdir -p .run_cache
+export TMPDIR="$PWD/.run_cache"
+export PIP_CACHE_DIR="$PWD/.run_cache"
+
+# Retry the application after setting repository-local temporary paths.
+uv run python src/trade_ai/app.py
+```
+
+## Project structure
 
 ```text
 trade-ai/
-├── AGENTS.md                         # Agent workflow and documentation rules
-├── context.md                        # Architecture, contracts, and limitations
-├── readme.md                         # Project overview and structure
-├── setup-start.md                    # Installation, startup, and training
-├── pyproject.toml                    # Project metadata and dependencies
-├── uv.lock                           # Locked dependency versions
+├── AGENTS.md                 # Repository workflow and maintenance rules
+├── context.md                # Project flow and model-layer roles
+├── readme.md                 # Setup, startup, and top-level structure
 └── src/trade_ai/
-    ├── app.py                        # Loads artifacts and starts FastAPI
-    ├── config/trading_config.py      # Trading rules, costs, and artifact paths
-    ├── openalgo/                     # OpenAlgo client, types, conversions
-    ├── model/
-    │   ├── features.py               # Shared multi-timeframe model features
-    │   ├── models.py                 # Four specialists, PPO, lifecycle
-    │   ├── prediction_engine.py      # History orchestration and policy inference
-    │   └── training/
-    │       ├── long/                 # Long labels, trainers, env wrapper
-    │       ├── short/                # Short labels, trainers, env wrapper
-    │       ├── rl/                   # OOS predictions and PPO support
-    │       ├── train_gru/
-    │       │   ├── __init__.py       # Active GRU trainer package
-    │       │   ├── gru_sequence_builder.py # Session-safe GRU windows
-    │       │   ├── gru_sequence_builder.md # GRU sequence behavior
-    │       │   ├── main.py           # Active cached, Gemini-optimized GRU trainer
-    │       │   └── index.md          # Active GRU trainer notes
-    │       ├── train_lgb/
-    │       │   └── index.py          # Shared directional LightGBM trainer
-    │       ├── train_rl/
-    │       │   ├── index.py          # Unified PPO training
-    │       │   └── index.md          # PPO training notes
-    │       ├── trading_env.py        # Historical PPO environment
-    │       ├── train_master/
-    │       │   ├── __init__.py       # Training CLI package
-    │       │   ├── index.py          # Training mode selector
-    │       │   ├── selector_helper.py # Training mode and stage selection
-    │       │   ├── util.py            # Shared decorators and Literal helpers
-    │       │   ├── parallel_runner.py # tmux training coordinator
-    │       │   ├── sequence_runner.py # Sequential training coordinator
-    │       │   └── tmux_helper.py   # tmux worker lifecycle
-    │       └── training.md           # Training lifecycle and commands
-    ├── indicator/                   # Technical indicator implementations
-    ├── server/                      # FastAPI routes and API guidebook
-    └── strategy/                    # Strategy design notes
+    ├── config/               # Trading rules and artifact paths
+    ├── indicator/            # Technical indicator implementations and notes
+    ├── model/                # Feature inputs, training, and prediction
+    ├── openalgo/              # OpenAlgo client and data contracts
+    ├── server/                # FastAPI routes and endpoint guide
+    └── strategy/              # Strategy notes
 ```
 
-The API response envelope is `intent` plus `data.eventType`, with successful
-payloads in `data.data` and errors in `data.error`. Runtime candle caches and
-model artifacts live under `src/trade_ai/model/training/tickData/` and
-`src/trade_ai/model/.run_cache/`; they are not source files. The application can
-start without trained artifacts, but prediction returns HTTP 503 until all four
-base models and a compatible PPO policy are available.
+## Documentation
+
+- [Project flow and model layers](context.md)
+- [Training lifecycle](src/trade_ai/model/training/training.md)
+- [Feature rules and model inputs](src/trade_ai/model/features.md)
+- [Prediction engine](src/trade_ai/model/prediction_engine.md)
+- [Server endpoints](src/trade_ai/server/server.md)

@@ -12,7 +12,7 @@
 - When adding or refactoring an indicator, check its matching indicator `.md`
   notes and follow/update them; create the notes file if it does not exist.
 
-`features.py` defines `BASE_FEATURE_COLUMNS`, `GRU_MODEL_INPUT_COLUMNS`, and
+[`features.py`](features.py) defines `BASE_FEATURE_COLUMNS`, `GRU_MODEL_INPUT_COLUMNS`, and
 `LGB_MODEL_INPUT_COLUMNS`. `compute_normalized_features(..., model_type=...)`
 encodes metadata for LightGBM and removes metadata columns for GRU. Training,
 inference, and checkpoint validation use the corresponding model-specific input

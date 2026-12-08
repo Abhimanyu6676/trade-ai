@@ -2,11 +2,11 @@
 
 These trainers were moved out of the active training package and are retained
 for historical comparison only. The active trainer is
-`trade_ai.model.training.train_gru.main`.
+[`main.py`](../main.py).
 
 ## Legacy per-ticker trainer
 
-`train_gru_legacy.py` preserves the earlier per-ticker GRU training path. It
+[`train_gru_legacy.py`](train_gru_legacy.py) preserves the earlier per-ticker GRU training path. It
 uses stride-1 sequence endpoints, float32 execution, and a default batch size
 of 256. It writes checkpoints and prediction streams to the standard GRU
 artifact paths. Running it replaces the checkpoint and prediction streams for
@@ -20,7 +20,7 @@ uv run python -m trade_ai.model.training.train_gru.stale.train_gru_legacy --dire
 
 ## Cached stride-1 comparison trainer
 
-`train_gru_mild_optmized.py` caches prepared features and vectorizes window
+[`train_gru_mild_optmized.py`](train_gru_mild_optmized.py) caches prepared features and vectorizes window
 fetching while retaining stride-1 endpoints and float32 execution. Its default
 batch size is 2,048. It stores comparison artifacts under
 `src/trade_ai/model/.run_cache/experiments/train_gru_mild_optmized/`, separate
