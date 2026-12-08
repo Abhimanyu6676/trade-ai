@@ -14,7 +14,7 @@ from stable_baselines3 import PPO
 from trade_ai.config.trading_config import RL_MODEL_PATH
 from trade_ai.logger import logger
 from trade_ai.model.training.trading_env import MetaTradingEnv
-from trade_ai.model.training.train_rl import _evaluate_all_episodes
+from trade_ai.model.training.train_rl.index import _evaluate_all_episodes
 
 
 def run_backtest(
@@ -82,7 +82,8 @@ def run_backtest(
 
         while not (terminated or truncated):
             action, _ = policy.predict(observation, deterministic=True)
-            observation, reward, terminated, truncated, info = env.step(
+            # Continue the episode; this replay only needs the resulting state and stop flags.
+            observation, _reward, terminated, truncated, info = env.step(
                 int(np.asarray(action).reshape(-1)[0])
             )
 

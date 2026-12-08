@@ -1,6 +1,6 @@
 """Entry point for training the short LightGBM specialist."""
 
-from trade_ai.model.training.train_lgb import LGB_TrainingClass
+from trade_ai.model.training.train_lgb.index import LGB_TrainingClass
 
 
 def train_short_lgb() -> bool:

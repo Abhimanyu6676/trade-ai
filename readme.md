@@ -54,7 +54,7 @@ the multi-thread coordinator running if you disconnect, start it in tmux:
 
 ```sh
 tmux new -s trade-ai-training
-uv run python -m trade_ai.model.training.train_master --multi-thread --all
+uv run python -m trade_ai.model.training.train_master.index --multi-thread --all
 ```
 
 Detach with `Ctrl+B`, then `D`; see [setup-start.md](setup-start.md) for
@@ -88,14 +88,19 @@ trade-ai/
     │       │   ├── gru_sequence_builder.md # GRU sequence behavior
     │       │   ├── index.py          # Active cached, Gemini-optimized GRU trainer
     │       │   └── index.md          # Active GRU trainer notes
-    │       ├── train_lgb.py          # Shared directional LightGBM trainer
-    │       ├── train_rl.py           # Unified PPO training
+    │       ├── train_lgb/
+    │       │   └── index.py          # Shared directional LightGBM trainer
+    │       ├── train_rl/
+    │       │   ├── index.py          # Unified PPO training
+    │       │   └── index.md          # PPO training notes
     │       ├── trading_env.py        # Historical PPO environment
-    │       ├── train_master.py       # Training mode selector
-    │       ├── train_master_multiThread.py  # tmux training coordinator
-    │       ├── train_master_singleThread.py # Sequential training coordinator
-    │       ├── train_master_helper.py # Shared training option selection
-    │       ├── train_master_process.py # tmux worker lifecycle
+    │       ├── train_master/
+    │       │   ├── __init__.py       # Training CLI package
+    │       │   ├── index.py          # Training mode selector
+    │       │   ├── helper.py         # Shared training option selection
+    │       │   ├── parallel_runner.py.py # tmux training coordinator
+    │       │   ├── sequence_runner.py # Sequential training coordinator
+    │       │   └── tmux_helper.py   # tmux worker lifecycle
     │       └── training.md           # Training lifecycle and commands
     ├── indicator/                   # Technical indicator implementations
     ├── server/                      # FastAPI routes and API guidebook

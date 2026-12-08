@@ -134,10 +134,10 @@ connection closes. Start it from the repository root:
 
 ```sh
 tmux new -s trade-ai-training
-uv run python -m trade_ai.model.training.train_master --multi-thread --all
+uv run python -m trade_ai.model.training.train_master.index --multi-thread --all
 ```
 
-The `train_master.py` entry point asks for a runner in an interactive terminal.
+The `train_master/index.py` entry point asks for a runner in an interactive terminal.
 Use `--multi-thread` or `--single-thread` to select it without a prompt. In
 non-interactive runs with no mode flag, multi-thread execution is the default.
 
@@ -145,7 +145,7 @@ To run the stages sequentially without per-stage tmux workers:
 
 ```sh
 # Run download, directions, and PPO sequentially in the current process.
-uv run python -m trade_ai.model.training.train_master --single-thread --all
+uv run python -m trade_ai.model.training.train_master.index --single-thread --all
 ```
 
 Single-thread execution does not require tmux. “Sequential” describes stage
@@ -167,9 +167,9 @@ groups concurrently, then trains the shared PPO meta-agent.
 Examples of other selections:
 
 ```sh
-uv run python -m trade_ai.model.training.train_master --multi-thread --long_lgb
-uv run python -m trade_ai.model.training.train_master --multi-thread --short_gru
-uv run python -m trade_ai.model.training.train_master --multi-thread --meta_ensemble
+uv run python -m trade_ai.model.training.train_master.index --multi-thread --long_lgb
+uv run python -m trade_ai.model.training.train_master.index --multi-thread --short_gru
+uv run python -m trade_ai.model.training.train_master.index --multi-thread --meta_ensemble
 ```
 
 RL is one shared policy over all four base models and requires compatible

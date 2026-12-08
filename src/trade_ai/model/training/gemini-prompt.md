@@ -44,7 +44,7 @@ Please implement the following exact requirements across the codebase:
 ### 2. Directory Reorganization & Renaming
 - Rename existing training scripts:
   - `train_gru.py` -> `src/training/long/train_long_gru.py`
-  - `train_lgb.py` -> `src/training/long/train_long_lgb.py`
+  - `train_lgb/index.py` -> `src/trade_ai/model/training/long/train_long_lgb.py`
 - Create the short training directory: `src/training/short/`
 - Create short counterparts:
   - `src/training/short/train_short_gru.py`
@@ -58,7 +58,7 @@ Please implement the following exact requirements across the codebase:
 - **Environment State Space:** Observes frozen base model probabilities (`[P_lgb, P_gru]`), agreement metrics, market volatility (ATR), and portfolio state.
 - **Environment Reward Function:** Rewards clean wins (matching the 1% / 0.5% targets) and penalizes drawdowns, high turnover, or trading during model disagreement.
 
-### 4. Training CLI (`src/trade_ai/model/training/train_master.py`)
+### 4. Training CLI (`src/trade_ai/model/training/train_master/index.py`)
 - Accept explicit model flags for the four base specialists, PPO, `--download`, and `--all`.
 - When no flags are supplied in an interactive terminal, show a multi-option selector. Explicit flags run directly without a prompt so tmux sessions can start non-interactively.
 - Run selected stages synchronously in the current process. Do not create subprocesses or detached workers; tmux owns session persistence.

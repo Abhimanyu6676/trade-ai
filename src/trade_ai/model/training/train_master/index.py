@@ -5,15 +5,20 @@ from __future__ import annotations
 import subprocess
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
-from trade_ai.model.training.train_master_helper import (
+from trade_ai.model.training.train_master.helper import (
     TrainingMode,
     select_training_mode,
 )
 
-RUNNER_MODULES: dict[TrainingMode, str] = {
-    "singleThread": "trade_ai.model.training.train_master_singleThread",
-    "multiThread": "trade_ai.model.training.train_master_multiThread",
+RUNNER_COMMANDS: dict[TrainingMode, tuple[str, ...]] = {
+    "singleThread": (
+        "-m",
+        "trade_ai.model.training.train_master.sequence_runner",
+    ),
+    # Python module names cannot represent the requested .py.py filename.
+    "multiThread": (str(Path(__file__).with_name("parallel_runner.py.py")),),
 }
 
 
@@ -26,9 +31,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Training mode selection cancelled.", file=sys.stderr)
         return 1
 
-    # Run the selected module as a separate process so its existing CLI stays unchanged.
+    # Run the selected coordinator separately so its CLI and exit status stay isolated.
     return subprocess.run(
-        [sys.executable, "-m", RUNNER_MODULES[mode], *training_arguments],
+        [sys.executable, *RUNNER_COMMANDS[mode], *training_arguments],
         check=False,
     ).returncode
 

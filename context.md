@@ -163,13 +163,13 @@ logger instead of creating module-specific loggers. Python's
   initial no-data chunks are skipped until history begins; any empty/no-data
   chunk afterward rejects the whole download to prevent gaps. Failed downloads
   are not cached, and successful history caches are not automatically refreshed.
-- `training/train_master.py` asks whether to use the single-thread or
+- `training/train_master/index.py` asks whether to use the single-thread or
   multi-thread runner, then launches the selected module with the remaining
   training flags. Interactive runs show the mode selector; non-interactive runs
   accept `--single-thread` or `--multi-thread`, defaulting to multi-thread when
-  neither is supplied. `training/train_master_multiThread.py` loads the
+  neither is supplied. `training/train_master/parallel_runner.py.py` loads the
   repository environment, parses model flags with
-  `training/train_master_helper.py`, stores long and short model selections in
+  `training/train_master/helper.py`, stores long and short model selections in
   separate typed tuples, and coordinates selected stages in tmux worker
   sessions. In an interactive terminal, the training selector always opens and
   preselects explicit flags for confirmation; non-interactive invocations use
@@ -191,7 +191,7 @@ logger instead of creating module-specific loggers. Python's
   the inference VPS and restart or reload that service separately. The
   multi-thread runner leaves CPU affinity and thread counts at library defaults.
   See `model/training/training.md` for command details. The copied
-  `training/train_master_singleThread.py` runs downloads, selected directions,
+  `training/train_master/sequence_runner.py` runs downloads, selected directions,
   and PPO sequentially in the CLI process without launching worker tmux sessions;
   its ML libraries may still use internal CPU threads.
 - `training/util.py` provides chunked downloads, missing-cache prefetching,
@@ -265,15 +265,13 @@ logger instead of creating module-specific loggers. Python's
   trainer entry points, and directional simulator wrappers.
 - `src/trade_ai/model/training/labeling.py`: shared direction-aware barrier
   implementation; `training/rl/` joins base OOS predictions.
-- `src/trade_ai/model/training/train_lgb.py`,
+- `src/trade_ai/model/training/train_lgb/index.py`,
   `src/trade_ai/model/training/train_gru/index.py`, and
-  `src/trade_ai/model/training/train_rl.py`: base-model and PPO training
+  `src/trade_ai/model/training/train_rl/index.py`: base-model and PPO training
   implementations.
-- `src/trade_ai/model/training/train_master.py`: execution-mode selector and
-  runner launcher; `train_master_singleThread.py` and
-  `train_master_multiThread.py`: sequential and tmux-based training runners;
-  `train_master_helper.py`: mode and model option selection;
-  `train_master_process.py`: tmux worker lifecycle.
+- `src/trade_ai/model/training/train_master/`: execution-mode selector,
+  sequential and tmux-based training runners, mode selection, and tmux worker
+  lifecycle.
 - `src/trade_ai/model/training/trading_env.py`: PPO observation contract and
   historical simulator.
 - `src/trade_ai/model/models.py`: four base models, PPO loading, schema checks,
@@ -301,9 +299,9 @@ logger instead of creating module-specific loggers. Python's
   or logs.
 - Install dependencies with `uv sync`; start the app with
   `uv run python src/trade_ai/app.py`.
-- Train using `uv run python -m trade_ai.model.training.train_master --all` or
+- Train using `uv run python -m trade_ai.model.training.train_master.index --all` or
   another model flag. Interactive runs ask for an execution mode;
   non-interactive runs default to multi-thread.
-- Download missing training data with `uv run python -m trade_ai.model.training.train_master --download`.
+- Download missing training data with `uv run python -m trade_ai.model.training.train_master.index --download`.
 - No test command is configured in `pyproject.toml`; do not add or run tests
   unless requested.

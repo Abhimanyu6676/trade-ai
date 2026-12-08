@@ -2,7 +2,7 @@
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -21,16 +21,16 @@ from trade_ai.config.trading_config import (
 from trade_ai.logger import logger
 from trade_ai.model.features import FEATURE_SCHEMA_VERSION
 
-from .labeling import LABEL_SCHEMA_VERSION
-from .rl.oos_data import (
+from ..labeling import LABEL_SCHEMA_VERSION
+from ..rl.oos_data import (
     load_combined_final_predictions,
     load_combined_oos_predictions,
     sha256_file,
 )
-from .trading_env import (
-    MetaTradingEnv,
-    UNIFIED_ACTION_CONTRACT,
+from ..trading_env import (
     OBSERVATION_FEATURES,
+    UNIFIED_ACTION_CONTRACT,
+    MetaTradingEnv,
 )
 
 
@@ -240,7 +240,7 @@ def train_meta_agent(total_timesteps: int = 50_000, seed: int = 42) -> bool:
             "final_holdout_episodes": final_episodes,
             "total_timesteps": total_timesteps,
             "seed": seed,
-            "trained_at_utc": datetime.now(timezone.utc).isoformat(),
+            "trained_at_utc": datetime.now(UTC).isoformat(),
         }
     )
     logger.info("Saved selected PPO meta-agent to %s", RL_MODEL_PATH)

@@ -87,7 +87,7 @@ def safe_stage(
             # Preserve the stage result unless an exception needs conversion to failure.
             try:
                 return func(*args, **kwargs)
-            except Exception:
+            except Exception:  # noqa: BLE001 - convert any stage error to a failure result.
                 # Add the first argument when the stage message identifies a model.
                 if include_first_arg and args:
                     logger.exception(error_message, args[0])

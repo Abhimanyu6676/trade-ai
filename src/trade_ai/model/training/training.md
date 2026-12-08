@@ -39,7 +39,7 @@ PPO artifacts must all be retrained before prediction resumes.
 
 ## Training selectors
 
-`train_master_helper.py` supports these model and download flags:
+`train_master/helper.py` supports these model and download flags:
 `--long_lgb`, `--long_gru`, `--short_lgb`, `--short_gru`, `--meta_ensemble`,
 `--download`, and `--all`. In an interactive terminal, the CLI opens a
 multi-option selector after the execution mode is chosen; any model flags
@@ -48,7 +48,7 @@ before training starts. In a non-interactive terminal, explicit flags run
 directly because a selector cannot be shown. `--all` downloads missing ticker
 history, trains all four specialists, then trains PPO.
 Use `--download` with model flags to request the download step alongside selected
-training stages. The public `train_master.py` entry point first asks whether to
+training stages. The public `train_master/index.py` entry point first asks whether to
 use single-thread or multi-thread execution, then forwards the training flags to
 that runner. In a non-interactive terminal, use `--single-thread` or
 `--multi-thread`; with neither flag, multi-thread execution remains the default.
@@ -60,13 +60,13 @@ Examples:
 
 ```sh
 # Request all supported model options
-uv run python -m trade_ai.model.training.train_master --all
+uv run python -m trade_ai.model.training.train_master.index --all
 
 # Request only short-side GRU
-uv run python -m trade_ai.model.training.train_master --short_gru
+uv run python -m trade_ai.model.training.train_master.index --short_gru
 
 # Request only the shared policy
-uv run python -m trade_ai.model.training.train_master --meta_ensemble
+uv run python -m trade_ai.model.training.train_master.index --meta_ensemble
 ```
 
 ## GRU trainer
@@ -90,8 +90,8 @@ uv run python -m trade_ai.model.training.train_gru.index --direction long
 
 ## Training execution
 
-`train_master_multiThread.py` is the parallel parent coordinator. The short
-`train_master.py` entry point selects the single-thread or multi-thread runner
+`train_master/parallel_runner.py.py` is the parallel parent coordinator. The
+short `train_master/index.py` entry point selects the single-thread or multi-thread runner
 and passes through the training options. The multi-thread runner starts selected
 stages in separate detached tmux sessions, each with its own log and exit-status file under
 `.run_cache/training-logs/<run-id>/`. A worker command dispatches to the existing
@@ -126,7 +126,7 @@ artifact writes and validation. Run it independently on the training VPS;
 deploy resulting artifacts to the inference VPS and restart or reload that
 service separately.
 For sequential execution without per-stage tmux sessions, select the
-single-thread runner through `train_master.py`. It runs download, the long
+single-thread runner through `train_master/index.py`. It runs download, the long
 direction, the short direction, and PPO in order in the CLI process.
 “Sequential” describes stage scheduling; LightGBM and PyTorch may still use
 their configured internal CPU threads.
@@ -153,7 +153,7 @@ The collectors keep model-specific sample construction: LightGBM uses
 individual rows, while GRU builds same-session sequences and attaches each
 target to its sequence endpoint.
 
-The shared `train_lgb.py` workflow is owned by `LGB_TrainingClass`; the long
+The shared `train_lgb/index.py` workflow is owned by `LGB_TrainingClass`; the long
 and short entry points bind their direction and call its `train()` method.
 Its `_select_training_iterations()` helper runs the validation selector and
 returns the chosen iteration count plus the scalar metrics needed by refits and
@@ -270,7 +270,7 @@ separately attachable worker sessions for the selected stages:
 
 ```sh
 tmux new -s trade-ai-training
-uv run python -m trade_ai.model.training.train_master --multi-thread --all
+uv run python -m trade_ai.model.training.train_master.index --multi-thread --all
 ```
 
 For sequential stage execution, select the single-thread runner with the same
@@ -278,7 +278,7 @@ training flags:
 
 ```sh
 # Run stages in order without launching per-stage tmux sessions.
-uv run python -m trade_ai.model.training.train_master --single-thread --all
+uv run python -m trade_ai.model.training.train_master.index --single-thread --all
 ```
 
 In an interactive terminal, the selector opens even when flags are supplied;
