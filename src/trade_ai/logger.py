@@ -10,14 +10,12 @@ logging.addLevelName(HIGHLIGHT_LEVEL, "HIGHLIGHT")
 
 class CustomLogger(logging.Logger):
     def highlight(self, message: str, *args, **kwargs) -> None:
+        # check if custom level is enabled
         if self.isEnabledFor(HIGHLIGHT_LEVEL):
-            self._log(HIGHLIGHT_LEVEL, message, args, **kwargs)
-
-    def highlight2(self, message: str, *args, **kwargs) -> None:
-        # Format the message to stand out
-        formatted_msg = f"\n{'=' * 40}\n★ {message} ★\n{'=' * 40}"
-        # Pass it to the standard .info() method along with any extra args
-        self.info(formatted_msg, *args, **kwargs)
+            # Format the message to stand out
+            formatted_msg = f"\n{'=' * 40}\n★ {message} ★\n{'=' * 40}"
+            # Pass it to the standard .info() method along with any extra args
+            self._log(HIGHLIGHT_LEVEL, formatted_msg, *args, **kwargs)
 
 
 # Tell Python's logging module to use your custom class before calling getLogger

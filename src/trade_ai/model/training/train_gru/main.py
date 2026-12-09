@@ -25,9 +25,6 @@ from ..util import (
     global_walk_forward_plan,
     load_stock_data,
 )
-from .gru_sequence_builder import (
-    DEFAULT_SEQUENCE_LENGTH,
-)
 from .helper import (
     atomic_torch_save,
     collect_gru_partitions_from_cache,
@@ -38,15 +35,22 @@ from .helper import (
     predict_gru_partition,
     preload_gru_ticker_cache,
 )
-from .training_config import EARLY_STOPPING_PATIENCE, MAX_EPOCHS, MIN_EPOCHS
+from .training_config import (
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_LEARNING_RATE,
+    DEFAULT_SEQUENCE_LENGTH,
+    EARLY_STOPPING_PATIENCE,
+    MAX_EPOCHS,
+    MIN_EPOCHS,
+)
 
 
 def train_gru_model(
     direction: Direction = "long",
     epochs: int = MAX_EPOCHS,
     sequence_length: int = DEFAULT_SEQUENCE_LENGTH,
-    batch_size: int = 2048,
-    learning_rate: float = 0.001,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    learning_rate: float = DEFAULT_LEARNING_RATE,
 ):
     """Select GRU epochs, create expanding OOS forecasts, then refit for inference."""
     if not MIN_EPOCHS <= epochs <= MAX_EPOCHS:
@@ -54,9 +58,7 @@ def train_gru_model(
     if sequence_length < 1 or batch_size < 1:
         raise ValueError("sequence_length and batch_size must be at least 1")
 
-    # Write through the shared artifact contract so inference loads this trainer's checkpoint.
-    model_path, _ = model_artifact_paths(direction, "gru")
-    model_path.parent.mkdir(parents=True, exist_ok=True)
+    # DES-1 setup DeviceType and thread limits for training
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cpu":
         # Reserve some CPU capacity for the two data-loader workers.
@@ -67,6 +69,8 @@ def train_gru_model(
 
     tickers = list(STOCK_METADATA.keys())
     feature_cols = list(GRU_MODEL_INPUT_COLUMNS)
+
+    # DES-1 create the GRU model, Adam optimizer & loss function for every trainable parameter in model
     torch.manual_seed(42)
     model = GRUTradingBrain(
         input_dim=len(feature_cols), hidden_dim=64, num_layers=2, num_classes=3
@@ -74,10 +78,18 @@ def train_gru_model(
     optimizer = optim.Adam(model.parameters(), lr=learning_rate)
     best_validation_loss = float("inf")
     best_epoch = 0
+    # creates the loss function for this three-class classifier. During training, it compares the model’s raw class scores (logits) with the correct class index and returns a loss: lower means the model assigned a higher score to the correct class.
+    # The targets must be integer class indices 0, 1, or 2; the GRU dataset maps labels -1, 0, and 1 to those indices. The optimizer uses this loss to update the model’s weights.
     criterion = nn.CrossEntropyLoss()
 
+    # DES-1 shared date plan
     # One shared date plan covers all tickers; ticker rows are never randomized
     # into different time periods.
+    # The trainer first builds one shared chronological split from dates across all tickers. That keeps each date on the same side of the split for every ticker.
+    # The shared split uses the union of dates, For example, with a cutoff after Jan 7:
+    #   Ticker	        Training dates	    Validation dates
+    #   A (Jan 1–10)        Jan 1–7	            Jan 8–10
+    #   B (Jan 3–13)        Jan 3–7	            Jan 8–13
     all_session_dates: set[pd.Timestamp] = set()
     for ticker in tickers:
         logger.info("Collecting eligible session dates for %s...", ticker)
@@ -309,6 +321,9 @@ def train_gru_model(
         device,
         seed=42 + len(plan.oos_folds) + 1,
     )
+    # Write through the shared artifact contract so inference loads this trainer's checkpoint.
+    model_path, _ = model_artifact_paths(direction, "gru")
+    model_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_torch_save(
         {
             "trading_schema_version": SCHEMA_VERSION,

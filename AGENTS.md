@@ -14,6 +14,9 @@ Last reviewed: 2026-12-08.
 
 ### Code and refactoring
 
+- Preserve user-written comments and logging when editing files. Do not remove,
+  rewrite, or relocate them unless the user explicitly asks; keep changes
+  limited to what is necessary for the requested fix.
 - Apply SOLID principles and object-oriented programming concepts wherever they fit the task and codebase; use judgment and avoid forcing abstractions where a simpler design is clearer.
 - Prefer object-oriented design where it fits the module, and follow Don't Repeat Yourself (DRY) principles by reusing shared logic instead of duplicating it.
 - Whenever adding or modifying code, and whenever providing code blocks in responses, include inline comments that explain the workflow, purpose of each meaningful block, and its role in the larger operation. Use comments to clarify intent rather than restate syntax.
