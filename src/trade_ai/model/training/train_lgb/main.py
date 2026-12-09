@@ -178,8 +178,8 @@ class LGB_TrainingClass:
         # DES-1 walk-forward OOS folds stage
 
         # Generate frozen, expanding-fold predictions for downstream PPO training.
-        fold_metadata_parts: list[pd.DataFrame] = []
-        fold_probability_parts: list[np.ndarray] = []
+        oos_metadata_parts: list[pd.DataFrame] = []
+        oos_probability_parts: list[np.ndarray] = []
         for fold_index, (fold_start, fold_end) in enumerate(plan.oos_folds, start=1):
             # Keep fold-local datasets and the fitted Booster inside the helper scope.
             fold_result = self._train_walk_forward_fold(
@@ -192,8 +192,8 @@ class LGB_TrainingClass:
                 params,
                 categorical_features,
             )
-            fold_metadata_parts.append(fold_result.metadata)
-            fold_probability_parts.append(fold_result.probabilities)
+            oos_metadata_parts.append(fold_result.metadata)
+            oos_probability_parts.append(fold_result.probabilities)
 
         # Refit with the selected iteration count, leaving the newest dates untouched.
         final_parts = collect_lgb_partitions_from_cache(
@@ -271,8 +271,8 @@ class LGB_TrainingClass:
         write_oos_predictions(
             direction,
             "lgb",
-            pd.concat(fold_metadata_parts, ignore_index=True),
-            np.concatenate(fold_probability_parts, axis=0),
+            pd.concat(oos_metadata_parts, ignore_index=True),
+            np.concatenate(oos_probability_parts, axis=0),
             partition="oos",
         )
         write_oos_predictions(
