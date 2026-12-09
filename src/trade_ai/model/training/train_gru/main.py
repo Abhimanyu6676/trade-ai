@@ -121,6 +121,7 @@ def train_gru_model(
 
     # DES-1 walk-forward OOS folds stage
 
+    # Generate frozen, expanding-fold predictions for downstream PPO training.
     oos_metadata_parts: list[pd.DataFrame] = []
     oos_probability_parts: list[np.ndarray] = []
     for fold_index, (fold_start, fold_end) in enumerate(plan.oos_folds, start=1):
