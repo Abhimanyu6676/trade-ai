@@ -15,7 +15,9 @@ from trade_ai.config.trading_config import (
 )
 from trade_ai.logger import logger
 from trade_ai.model.models import GRUTradingBrain
-from trade_ai.model.training.walkForwardPlanClass import WalkForwardPlanCache
+from trade_ai.model.training.trainingDataUtility.walkForwardPlanClass import (
+    WalkForwardPlanCache,
+)
 
 from ...features import FEATURE_SCHEMA_VERSION, GRU_MODEL_INPUT_COLUMNS
 from ..labeling import LABEL_SCHEMA_VERSION

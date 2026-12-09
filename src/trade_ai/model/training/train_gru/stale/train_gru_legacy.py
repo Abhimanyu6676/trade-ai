@@ -18,6 +18,9 @@ from trade_ai.config.trading_config import (
 from trade_ai.logger import logger
 from trade_ai.model.models import GRUTradingBrain
 from trade_ai.model.stock_metadata import STOCK_METADATA
+from trade_ai.model.training.trainingDataUtility.common import (
+    prepare_directional_training_frame,
+)
 
 from ....features import FEATURE_SCHEMA_VERSION, GRU_MODEL_INPUT_COLUMNS
 from ...labeling import LABEL_SCHEMA_VERSION
@@ -28,7 +31,6 @@ from ...util import (
     eligible_session_dates,
     global_walk_forward_plan,
     load_stock_data,
-    prepare_directional_training_frame,
 )
 from ..gru_sequence_builder import (
     DEFAULT_SEQUENCE_LENGTH,
@@ -137,15 +139,20 @@ def _collect_gru_partitions(
 
         df_clean = feature_frame.dropna(subset=["timestamp"])
         features_np = df_clean[feature_cols].to_numpy(dtype=np.float32)
-        targets_np = pd.to_numeric(
-            df_clean["target"], errors="coerce"
-        ).to_numpy(dtype=np.float32)
+        targets_np = pd.to_numeric(df_clean["target"], errors="coerce").to_numpy(
+            dtype=np.float32
+        )
         dates_np = session_dates(df_clean["timestamp"])
         timestamps = pd.to_datetime(df_clean["timestamp"])
         row_indices = np.arange(len(targets_np))
         features_tensor = torch.tensor(features_np, dtype=torch.float32)
 
-        for name, (start_date, end_date, purge_before_end, include_metadata) in requests.items():
+        for name, (
+            start_date,
+            end_date,
+            purge_before_end,
+            include_metadata,
+        ) in requests.items():
             start_row, end_row = date_partition_row_bounds(
                 timestamps,
                 start_date,
@@ -307,7 +314,9 @@ def train_gru_model(
     model_path, _ = model_artifact_paths(direction, "gru")
     model_path.parent.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    logger.info("Initializing %s GRU training pipeline on device: %s", direction, device)
+    logger.info(
+        "Initializing %s GRU training pipeline on device: %s", direction, device
+    )
 
     tickers = list(STOCK_METADATA.keys())
     feature_cols = list(GRU_MODEL_INPUT_COLUMNS)

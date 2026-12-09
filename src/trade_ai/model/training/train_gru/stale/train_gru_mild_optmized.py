@@ -18,6 +18,9 @@ from trade_ai.config.trading_config import SCHEMA_VERSION, Direction
 from trade_ai.logger import logger
 from trade_ai.model.models import GRUTradingBrain
 from trade_ai.model.stock_metadata import STOCK_METADATA
+from trade_ai.model.training.trainingDataUtility.common import (
+    prepare_directional_training_frame,
+)
 
 from ....features import FEATURE_SCHEMA_VERSION, GRU_MODEL_INPUT_COLUMNS
 from ...labeling import LABEL_SCHEMA_VERSION
@@ -27,7 +30,6 @@ from ...util import (
     eligible_session_dates,
     global_walk_forward_plan,
     load_stock_data,
-    prepare_directional_training_frame,
 )
 from ..gru_sequence_builder import (
     DEFAULT_SEQUENCE_LENGTH,
@@ -41,10 +43,7 @@ EARLY_STOPPING_PATIENCE = 3
 EXPERIMENT_NAME = "train_gru_mild_optmized"
 EXPERIMENT_ROOT = (
     # Keep comparison artifacts under model/.run_cache after moving this module.
-    Path(__file__).resolve().parents[3]
-    / ".run_cache"
-    / "experiments"
-    / EXPERIMENT_NAME
+    Path(__file__).resolve().parents[3] / ".run_cache" / "experiments" / EXPERIMENT_NAME
 )
 PREDICTION_COLUMNS = ("p_stop", "p_timeout", "p_take_profit")
 KEY_COLUMNS = ("ticker", "timestamp")

@@ -2,10 +2,12 @@ import pandas as pd
 
 from trade_ai.model.stock_metadata import STOCK_METADATA
 from trade_ai.model.training.train_gru.gru_sequence_builder import session_dates
+from trade_ai.model.training.trainingDataUtility.common import (
+    prepare_directional_training_frame,
+)
 from trade_ai.model.training.util import (
     eligible_session_dates,
     load_stock_data,
-    prepare_directional_training_frame,
 )
 
 raw_dates, cache_dates = set(), set()

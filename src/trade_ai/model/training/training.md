@@ -96,10 +96,10 @@ not cross between partitions. Missing or insufficient ticker histories are
 logged and skipped. Date partitions are chronological across tickers, not
 randomized.
 
-[`WalkForwardPlanCache`](walkForwardPlanClass.py) supplies the same pooled
-eligible-date plan to LightGBM and GRU, for both directions. It keeps the raw
-frames loaded for date collection; `prepare_directional_training_frame()`
-currently loads each ticker again when it builds features and labels.
+[`WalkForwardPlanCache`](trainingDataUtility/walkForwardPlanClass.py) supplies
+the same pooled eligible-date plan to LightGBM and GRU, for both directions.
+The raw-frame cache returns deep copies to consumers, so feature preparation
+cannot mutate source frames used by other stages.
 LightGBM trains on individual rows. GRU trains on valid same-session sequences
 and attaches each label to its endpoint. Its loader combines ticker windows
 into globally shuffled batches through vectorized dataset fetching. GRU runtime

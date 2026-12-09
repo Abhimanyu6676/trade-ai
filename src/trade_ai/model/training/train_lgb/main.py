@@ -14,7 +14,12 @@ from trade_ai.config.trading_config import (
 from trade_ai.logger import logger
 from trade_ai.model.stock_metadata import METADATA_FEATURE_COLUMNS, STOCK_METADATA
 from trade_ai.model.training.training_types import WalkForwardPlan_t
-from trade_ai.model.training.walkForwardPlanClass import WalkForwardPlanCache
+from trade_ai.model.training.trainingDataUtility.common import (
+    prepare_directional_training_frame,
+)
+from trade_ai.model.training.trainingDataUtility.walkForwardPlanClass import (
+    WalkForwardPlanCache,
+)
 
 from ...features import FEATURE_SCHEMA_VERSION, LGB_MODEL_INPUT_COLUMNS
 from ..labeling import LABEL_SCHEMA_VERSION
@@ -23,7 +28,6 @@ from ..util import (
     atomic_write_json,
     build_market_metadata,
     date_partition_row_bounds,
-    prepare_directional_training_frame,
 )
 
 

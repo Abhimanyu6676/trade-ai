@@ -72,11 +72,13 @@ from trade_ai.config.trading_config import (
 from trade_ai.logger import logger
 from trade_ai.model.models import GRUTradingBrain
 from trade_ai.model.stock_metadata import STOCK_METADATA
+from trade_ai.model.training.trainingDataUtility.common import (
+    prepare_directional_training_frame,
+)
 
 from ..util import (
     build_market_metadata,
     date_partition_row_bounds,
-    prepare_directional_training_frame,
 )
 from .concat_sliding_window_dataset import ConcatSlidingWindowDataset
 from .gru_sequence_builder import (

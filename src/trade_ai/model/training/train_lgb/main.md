@@ -9,9 +9,10 @@ rules.
 
 ## Training flow
 
-1. Read the shared [`WalkForwardPlanCache`](../walkForwardPlanClass.py), built
-   from pooled eligible session dates for the configured ticker universe. GRU
-   uses the same plan for both directions.
+1. Read the shared
+   [`WalkForwardPlanCache`](../trainingDataUtility/walkForwardPlanClass.py),
+   built from pooled eligible session dates for the configured ticker
+   universe. GRU uses the same plan for both directions.
 2. Prepare direction-specific features and labels through
    [`util.py`](../util.py), then select boosting rounds on the validation
    period.
@@ -28,7 +29,6 @@ The checkpoint records the ordered
 `0 → -1`, `1 → 0`, `2 → 1`. Prediction-stream manifests also record the
 checkpoint hash so PPO can reject stale forecasts.
 
-The plan cache retains raw CSV frames after collecting eligible dates, but
-LightGBM feature preparation currently reloads each ticker through
-[`prepare_directional_training_frame()`](../util.py). Reusing the cached frames
-there is a separate future optimization.
+The raw-frame cache retains private source DataFrames and returns a deep copy
+to each consumer, including LightGBM feature preparation. This prevents
+feature-building changes from affecting source frames used by other stages.

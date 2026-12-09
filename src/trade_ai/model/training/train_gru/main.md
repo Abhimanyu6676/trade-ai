@@ -10,19 +10,19 @@ artifact sequence; these notes describe this trainer's implementation.
   30-candle default and finds windows contained within one calendar date. See
   the [sequence notes](gru_sequence_builder.md) for training and inference
   boundaries.
-- [`../walkForwardPlanClass.py`](../walkForwardPlanClass.py) builds the shared
-  chronological plan used by GRU and LightGBM, for both directions, from
-  eligible dates in the local raw CSVs. The plan cache is created when a base
-  trainer imports it; its session-date set is local to plan construction and
-  is not stored afterward. The raw-frame cache still holds the loaded
-  DataFrames.
+- [`../trainingDataUtility/walkForwardPlanClass.py`](../trainingDataUtility/walkForwardPlanClass.py)
+  builds the shared chronological plan used by GRU and LightGBM, for both
+  directions, from eligible dates in the local raw CSVs. The plan cache is
+  created when a base trainer imports it; its session-date set is local to
+  plan construction and is not stored afterward. The raw-frame cache keeps
+  private source frames and returns deep copies to consumers, protecting the
+  cached data from mutation.
 - Import or download new data before starting the trainer. CSVs added after
   the plan cache is created are not reflected in that run's split plan; keep
   source CSVs unchanged while training is active.
-- The raw-frame cache currently supplies dates to the plan builder.
-  `prepare_directional_training_frame()` still loads each ticker separately
-  for feature and label preparation; reuse of cached raw frames is a future
-  optimization.
+- The raw-frame cache supplies frames to both the plan builder and
+  `prepare_directional_training_frame()`. Each consumer receives a deep copy,
+  so its transformations cannot affect another stage's source data.
 - The trainer prepares each ticker's model inputs once, caches the arrays, and
   rebuilds chronological partitions from that cache for validation, OOS folds,
   and final fitting.

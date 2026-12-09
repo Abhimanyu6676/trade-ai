@@ -13,14 +13,14 @@ from trade_ai.config.trading_config import (
 from trade_ai.logger import logger
 from trade_ai.model.stock_metadata import STOCK_METADATA
 
-from .rawDfCacheClass import RawDfCache
-from .training_config import (
+from ..training_config import (
     SELECTION_END_FRACTION,
     SELECTION_FIT_FRACTION,
     WALK_FORWARD_FOLD_COUNT,
     WALK_FORWARD_OOS_END_FRACTION,
 )
-from .training_types import WalkForwardPlan_t
+from ..training_types import WalkForwardPlan_t
+from .rawDfCacheClass import RawDfCache
 
 # DES-1 `_eligible_session_dates`
 
@@ -145,7 +145,7 @@ class _createWalkForwardPlanCacheClass:
             logger.info(
                 "Collecting eligible session dates for %s from RawDfCache", ticker
             )
-            raw_frame = RawDfCache.rawDF.get(ticker)
+            raw_frame = RawDfCache.get_frame(ticker)
             if raw_frame is None or raw_frame.empty:
                 logger.warning("Skipping %s: data unavailable.", ticker)
                 continue
