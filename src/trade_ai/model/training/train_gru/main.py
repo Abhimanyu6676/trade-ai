@@ -1,12 +1,10 @@
 import argparse
 import os
-from time import perf_counter
 from typing import cast
 
 import numpy as np
 import pandas as pd
 import torch
-from torch import nn, optim
 
 from trade_ai.config.trading_config import (
     SCHEMA_VERSION,
@@ -14,7 +12,6 @@ from trade_ai.config.trading_config import (
     model_artifact_paths,
 )
 from trade_ai.logger import logger
-from trade_ai.model.models import GRUTradingBrain
 from trade_ai.model.training.trainingDataUtility.walkForwardPlanClass import (
     WalkForwardPlanCache,
 )
@@ -26,20 +23,18 @@ from .gru_training_config import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_LEARNING_RATE,
     DEFAULT_SEQUENCE_LENGTH,
-    EARLY_STOPPING_PATIENCE,
     MAX_EPOCHS,
     MIN_EPOCHS,
 )
 from .helper import (
     atomic_torch_save,
     collect_gru_partitions_from_cache,
-    evaluate_dataset,
     fit_gru_fixed_epochs,
-    forward_and_loss,
     make_gru_loader,
     predict_gru_partition,
     preload_gru_ticker_cache,
 )
+from .trainingStages.selection import select_n_validate
 
 
 def train_gru_model(
@@ -67,18 +62,6 @@ def train_gru_model(
     logger.info(
         "Initializing %s GRU training pipeline on device: %s", direction, device
     )
-
-    # DES-1 create the GRU model, Adam optimizer & loss function for every trainable parameter in model
-    torch.manual_seed(42)
-    model = GRUTradingBrain(
-        input_dim=len(feature_cols), hidden_dim=64, num_layers=2, num_classes=3
-    ).to(device)
-    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
-    best_validation_loss = float("inf")
-    best_epoch = 0
-    # creates the loss function for this three-class classifier. During training, it compares the model’s raw class scores (logits) with the correct class index and returns a loss: lower means the model assigned a higher score to the correct class.
-    # The targets must be integer class indices 0, 1, or 2; the GRU dataset maps labels -1, 0, and 1 to those indices. The optimizer uses this loss to update the model’s weights.
-    criterion = nn.CrossEntropyLoss()
 
     # DES-1 create WalkForwardPlan and prepare Data for selector training and validation stage
     plan = WalkForwardPlanCache.plan
@@ -116,129 +99,24 @@ def train_gru_model(
     )
 
     # DES-1 Selector & validation
-    for epoch in range(epochs):
-        logger.info("--- Starting Epoch %d/%d ---", epoch + 1, epochs)
-        train_loss_sum = 0.0
-        train_correct = 0
-        train_samples = 0
-
-        model.train()
-        epoch_started = perf_counter()
-        for batch_index, (batch_X, batch_y) in enumerate(selector_train_data, start=1):
-            batch_X = batch_X.to(device, non_blocking=True)
-            batch_y = batch_y.to(device, non_blocking=True)
-            optimizer.zero_grad(set_to_none=True)
-            logits, loss = forward_and_loss(model, batch_X, batch_y, criterion, device)
-            loss.backward()
-            optimizer.step()
-            actual_batch_size = len(batch_y)
-            train_loss_sum += loss.item() * actual_batch_size
-            train_correct += int((logits.argmax(dim=1) == batch_y).sum().item())
-            train_samples += actual_batch_size
-            # Long epochs report periodic progress even with global batching.
-            if batch_index % 25 == 0:
-                logger.info(
-                    "Epoch %d/%d train progress: batches=%d sequences=%d elapsed=%.1fs",
-                    epoch + 1,
-                    epochs,
-                    batch_index,
-                    train_samples,
-                    perf_counter() - epoch_started,
-                )
-
-        if train_samples:
-            logger.info(
-                "Epoch %d/%d train: loss=%.4f accuracy=%.3f sequences=%d",
-                epoch + 1,
-                epochs,
-                train_loss_sum / train_samples,
-                train_correct / train_samples,
-                train_samples,
-            )
-
-        if train_samples == 0:
-            raise RuntimeError(f"No valid GRU training sequences in epoch {epoch + 1}.")
-
-        # Validation rows select the epoch count; they are not used to score PPO.
-        val_loss, val_correct, val_samples = evaluate_dataset(
-            model,
-            selector_validation_data,
-            criterion,
-            device,
-        )
-        val_loss_sum = val_loss * val_samples
-        logger.info(
-            "Epoch %d/%d validation: loss=%.4f accuracy=%.3f sequences=%d",
-            epoch + 1,
-            epochs,
-            val_loss,
-            val_correct / val_samples if val_samples else 0.0,
-            val_samples,
-        )
-
-        if val_samples == 0:
-            raise RuntimeError("No valid GRU validation sequences were available.")
-
-        train_loss = train_loss_sum / train_samples
-        train_accuracy = train_correct / train_samples
-        val_loss = val_loss_sum / val_samples
-        val_accuracy = val_correct / val_samples
-        logger.info(
-            "Epoch %d/%d summary: train_loss=%.4f train_accuracy=%.3f "
-            "train_sequences=%d val_loss=%.4f val_accuracy=%.3f val_sequences=%d",
-            epoch + 1,
-            epochs,
-            train_loss,
-            train_accuracy,
-            train_samples,
-            val_loss,
-            val_accuracy,
-            val_samples,
-        )
-
-        if val_loss < best_validation_loss:
-            best_validation_loss = val_loss
-            best_epoch = epoch + 1
-            logger.info(
-                "Selected GRU epoch %d (validation loss %.4f).",
-                best_epoch,
-                best_validation_loss,
-            )
-
-        if (
-            epoch + 1 >= MIN_EPOCHS
-            and epoch + 1 - best_epoch >= EARLY_STOPPING_PATIENCE
-        ):
-            logger.info(
-                "Early stopping at epoch %d: validation loss did not improve for "
-                "%d epochs; best epoch was %d (loss %.4f).",
-                epoch + 1,
-                EARLY_STOPPING_PATIENCE,
-                best_epoch,
-                best_validation_loss,
-            )
-            break
-
-    if best_epoch == 0:
-        raise RuntimeError(
-            "GRU training produced no checkpoint; no valid validation result was available."
-        )
-
-    logger.info(
-        "GRU epoch selection completed: best_epoch=%d validation_loss=%.4f",
-        best_epoch,
-        best_validation_loss,
+    selection = select_n_validate(
+        len(feature_cols),
+        learning_rate,
+        selector_train_data,
+        selector_validation_data,
+        epochs,
+        device,
     )
+    best_epoch = selection.best_epoch
+    best_validation_loss = selection.best_validation_loss
 
-    # The selection model and its partitions are no longer needed after best_epoch is chosen.
+    # Selector loaders and partitions are no longer needed after best_epoch is chosen.
     del (
         selector_train_data,
         selector_validation_data,
         selector_train_partition,
         selector_validation_partition,
         selector_partitions,
-        model,
-        optimizer,
     )
 
     oos_metadata_parts: list[pd.DataFrame] = []

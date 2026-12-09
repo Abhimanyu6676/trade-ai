@@ -40,9 +40,12 @@ artifact sequence; these notes describe this trainer's implementation.
   early-stopping patience, fit-window stride, batch defaults, and CPU worker
   count. [`../training_config.py`](../training_config.py) owns walk-forward
   split fractions and fold count.
+- [`trainingStages/selection.py`](trainingStages/selection.py) creates the
+  disposable selector model, owns the epoch loop and per-epoch validation, and
+  returns the best-epoch result used by later stages.
 - [`helper.py`](helper.py) owns cache and partition preparation, loader
-  construction, training/evaluation helpers, checkpoint saving, and runtime
-  precision selection. It enables bfloat16 autocast when the selected CPU or
+  construction, fixed-epoch fitting/evaluation helpers, checkpoint saving, and
+  runtime precision selection. It enables bfloat16 autocast when the selected CPU or
   CUDA device reports support; otherwise model operations use float32. Model
   parameters and optimizer state remain float32, while autocast chooses the
   operations run in bfloat16.

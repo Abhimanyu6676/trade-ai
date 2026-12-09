@@ -166,8 +166,14 @@ class LGB_TrainingClass:
         if selection is None:
             return False
         selected_iterations = selection.selected_iterations
-        # Drop selector partitions before fold collection allocates its own large frames.
-        del selector_train_partition, selector_validation_partition
+        # Release selector datasets before fold collection allocates its own frames.
+        del (
+            selector_train_data,
+            selector_validation_data,
+            selector_train_partition,
+            selector_validation_partition,
+            selector_partitions,
+        )
 
         # Generate frozen, expanding-fold predictions for downstream PPO training.
         fold_metadata_parts: list[pd.DataFrame] = []
