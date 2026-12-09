@@ -14,9 +14,6 @@ from trade_ai.config.trading_config import (
 from trade_ai.logger import logger
 from trade_ai.model.stock_metadata import METADATA_FEATURE_COLUMNS, STOCK_METADATA
 from trade_ai.model.training.training_types import WalkForwardPlan_t
-from trade_ai.model.training.trainingDataUtility.common import (
-    prepare_directional_training_frame,
-)
 from trade_ai.model.training.trainingDataUtility.walkForwardPlanClass import (
     WalkForwardPlanCache,
 )
@@ -29,6 +26,7 @@ from ..util import (
     build_market_metadata,
     date_partition_row_bounds,
 )
+from .helper import LightGBMTickerCacheMap, preload_lgb_ticker_cache
 
 
 @dataclass
@@ -77,6 +75,7 @@ class LGB_TrainingClass:
 
     def _collect_partitions(
         self,
+        ticker_cache: LightGBMTickerCacheMap,
         plan: WalkForwardPlan_t,
         requests: dict[
             str,
@@ -103,13 +102,10 @@ class LGB_TrainingClass:
             logger.info(
                 "Processing %s feature pipeline for %s...", self.direction, ticker
             )
-            feature_frame = prepare_directional_training_frame(
-                ticker,
-                self.direction,
-                model_type="lgb",
-            )
-            if feature_frame is None:
+            cached_ticker = ticker_cache.get(ticker)
+            if cached_ticker is None:
                 continue
+            feature_frame = cached_ticker.frame
             timestamps = pd.to_datetime(feature_frame["timestamp"])
             row_indices = np.arange(len(feature_frame))
             labeled_mask = feature_frame["target"].notna().to_numpy()
@@ -173,10 +169,14 @@ class LGB_TrainingClass:
             )
         return result
 
-    def prepare_training_data(self) -> PreparedLightGBMData:
+    def prepare_training_data(
+        self,
+        plan: WalkForwardPlan_t,
+        ticker_cache: LightGBMTickerCacheMap,
+    ) -> PreparedLightGBMData:
         """Prepare chronological fit/selection slices for one directional model."""
-        plan = WalkForwardPlanCache.plan
         partitions = self._collect_partitions(
+            ticker_cache,
             plan,
             {
                 "selection_train": (None, plan.validation_start, True, False),
@@ -319,6 +319,7 @@ class LGB_TrainingClass:
 
     def _train_walk_forward_fold(
         self,
+        ticker_cache: LightGBMTickerCacheMap,
         plan: WalkForwardPlan_t,
         fold_index: int,
         fold_start: pd.Timestamp,
@@ -330,6 +331,7 @@ class LGB_TrainingClass:
         """Fit one expanding-window model and return only its OOS output."""
         # Build the fold's fit and OOS data from the shared chronological boundaries.
         fold_parts = self._collect_partitions(
+            ticker_cache,
             plan,
             {
                 "fit": (None, fold_start, True, False),
@@ -381,9 +383,11 @@ class LGB_TrainingClass:
 
         logger.info("Initializing %s LightGBM training pipeline.", direction)
 
-        # Build the shared chronological selector partitions for this direction.
-        prepared = self.prepare_training_data()
-        plan = prepared.plan
+        # Build the shared date plan before preparing direction-specific ticker data.
+        plan = WalkForwardPlanCache.plan
+        ticker_cache = preload_lgb_ticker_cache(direction)
+        # Build selector partitions from the prepared data shared by every later stage.
+        prepared = self.prepare_training_data(plan, ticker_cache)
 
         # Preserve LightGBM's native categorical handling for market metadata.
         categorical_features: list[str] = list(METADATA_FEATURE_COLUMNS)
@@ -418,6 +422,7 @@ class LGB_TrainingClass:
         for fold_index, (fold_start, fold_end) in enumerate(plan.oos_folds, start=1):
             # Keep fold-local datasets and the fitted Booster inside the helper scope.
             fold_result = self._train_walk_forward_fold(
+                ticker_cache,
                 plan,
                 fold_index,
                 fold_start,
@@ -431,6 +436,7 @@ class LGB_TrainingClass:
 
         # Refit with the selected iteration count, leaving the newest dates untouched.
         final_parts = self._collect_partitions(
+            ticker_cache,
             plan,
             {
                 "final_fit": (None, plan.final_holdout_start, True, False),

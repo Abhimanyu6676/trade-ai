@@ -13,9 +13,10 @@ rules.
    [`WalkForwardPlanCache`](../trainingDataUtility/walkForwardPlanClass.py),
    built from pooled eligible session dates for the configured ticker
    universe. GRU uses the same plan for both directions.
-2. Prepare direction-specific features and labels through
-   [`util.py`](../util.py), then select boosting rounds on the validation
-   period.
+2. After reading the shared plan, preload direction-specific ticker data with
+   [`helper.py`](helper.py). Reuse the cached pandas frames to assemble selector,
+   OOS-fold, and final-holdout partitions, then select boosting rounds on the
+   validation period.
 3. Keep `Cap` and `Sector` as LightGBM categorical inputs. Reject the run when
    validation multi-logloss does not beat the training class-prior baseline;
    the existing checkpoint and prediction streams remain untouched.
@@ -32,3 +33,8 @@ checkpoint hash so PPO can reject stale forecasts.
 The raw-frame cache retains private source DataFrames and returns a deep copy
 to each consumer, including LightGBM feature preparation. This prevents
 feature-building changes from affecting source frames used by other stages.
+The separate LightGBM ticker cache is direction-specific and retains each
+complete prepared frame. Partition collection continues to apply the same date
+bounds, fit purge, and non-null target filter; the pandas dtypes preserve
+LightGBM's categorical inputs. The prepared frames stay in memory through that
+direction's training stages, avoiding repeated feature and label computation.

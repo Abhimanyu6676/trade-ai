@@ -100,6 +100,10 @@ randomized.
 the same pooled eligible-date plan to LightGBM and GRU, for both directions.
 The raw-frame cache returns deep copies to consumers, so feature preparation
 cannot mutate source frames used by other stages.
+After reading the shared plan, each LightGBM direction preloads prepared ticker
+frames once and reuses them across selector, walk-forward, and final-holdout
+partitions. This uses additional memory while avoiding repeated feature and
+label computation; see the [LightGBM notes](train_lgb/main.md).
 LightGBM trains on individual rows. GRU trains on valid same-session sequences
 and attaches each label to its endpoint. Its loader combines ticker windows
 into globally shuffled batches through vectorized dataset fetching. GRU runtime
