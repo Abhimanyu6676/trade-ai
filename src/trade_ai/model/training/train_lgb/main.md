@@ -22,7 +22,9 @@ rules.
    its boosting rounds internally, unlike GRU's batch-iterating data loader.
 3. Keep `Cap` and `Sector` as LightGBM categorical inputs. Reject the run when
    validation multi-logloss does not beat the training class-prior baseline;
-   the existing checkpoint and prediction streams remain untouched.
+   the existing checkpoint and prediction streams remain untouched. The
+   selector implementation lives in
+   [`trainingStages/selection.py`](trainingStages/selection.py).
 4. Train a fresh model for each expanding OOS fold and produce a final model
    using the selected boosting count.
 5. Atomically save the checkpoint, write its schema sidecar, and write OOS and
