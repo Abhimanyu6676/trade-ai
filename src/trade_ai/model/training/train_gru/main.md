@@ -15,11 +15,28 @@ artifact sequence; these notes describe this trainer's implementation.
   and final fitting.
 - Fit windows use `TRAIN_WINDOW_STRIDE = 4`; validation, OOS, and final
   predictions use every eligible endpoint.
-- Ticker datasets are combined and fit samples are globally shuffled. Batch
-  size is at least 2,048; CPU runs use two persistent data-loader workers and
-  cap PyTorch intra-op threads at half the logical CPU count.
-- [`helper.py`](helper.py) enables CPU bfloat16 autocast only when supported
-  hardware is detected. Otherwise the trainer uses float32.
+- [`SlidingWindowDataset`](sliding_window_dataset.py) stores per-ticker
+  windows. [`ConcatSlidingWindowDataset`](concat_sliding_window_dataset.py)
+  maps global shuffled indices to those datasets and gathers each sub-batch
+  through `__getitems__`, preserving sampler order across tickers.
+- Batch size is at least 2,048; CPU runs use two persistent data-loader
+  workers and cap PyTorch intra-op threads at half the logical CPU count.
+- [`training_config.py`](training_config.py) owns epoch limits, early-stopping
+  patience, fit-window stride, minimum batch size, and CPU worker count.
+- [`helper.py`](helper.py) owns cache and partition preparation, loader
+  construction, training/evaluation helpers, checkpoint saving, and runtime
+  precision selection. It enables bfloat16 autocast when the selected CPU or
+  CUDA device reports support; otherwise model operations use float32. Model
+  parameters and optimizer state remain float32, while autocast chooses the
+  operations run in bfloat16.
+- CUDA autocast can change training and validation numerics, epoch selection,
+  and predictions relative to float32. **TODO:** on a CUDA device, compare
+  validation loss/accuracy and final predictions against a float32 run before
+  treating the CUDA path as accuracy-equivalent.
+- [`_test_concat_sliding_window_dataset.py`](_test_concat_sliding_window_dataset.py)
+  is a manual benchmark and bit-for-bit batch comparison against
+  `ConcatDataset`. [`_test_directional_data.py`](_test_directional_data.py)
+  compares eligible session dates from raw and prepared data.
 
 ## Epoch selection and refits
 

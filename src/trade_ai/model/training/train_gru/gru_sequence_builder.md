@@ -8,9 +8,9 @@ between the [GRU trainer](main.py) and the
 ## Training windows
 
 `valid_window_starts()` returns rolling windows whose rows all have the same
-calendar date. [`SlidingWindowDataset`](main.py) keeps only windows whose last
-row has a valid target. Earlier rows can provide context even when they do not
-have labels. A window never crosses a date boundary.
+calendar date. [`SlidingWindowDataset`](sliding_window_dataset.py) keeps only
+windows whose last row has a valid target. Earlier rows can provide context
+even when they do not have labels. A window never crosses a date boundary.
 
 ## Inference sequence
 

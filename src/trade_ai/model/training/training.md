@@ -90,7 +90,12 @@ randomized.
 [`prepare_directional_training_frame()`](util.py) loads one ticker, builds its
 model features, and attaches direction-specific labels. LightGBM trains on
 individual rows. GRU trains on valid same-session sequences and attaches each
-label to its endpoint. The
+label to its endpoint. Its loader combines ticker windows into globally
+shuffled batches through vectorized dataset fetching. GRU runtime precision may
+use hardware-supported bfloat16 autocast on CPU or CUDA; the CUDA path still
+needs validation-metric and prediction comparison against float32. See the
+[GRU notes](train_gru/main.md) for module responsibilities, loader behavior,
+and the CUDA comparison TODO. The
 [sequence-builder notes](train_gru/gru_sequence_builder.md) describe window
 boundaries and context rows.
 
