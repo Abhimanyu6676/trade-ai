@@ -154,7 +154,7 @@ class LGB_TrainingClass:
             "verbose": -1,
         }
 
-        # DES-1 Selector & validation
+        # DES-1 Selector & validation stage
         # Stop when the isolated selector fails its validation baseline gate.
         selection = select_n_validate(
             selector_train_partition,
@@ -174,6 +174,8 @@ class LGB_TrainingClass:
             selector_validation_partition,
             selector_partitions,
         )
+
+        # DES-1 walk-forward OOS folds stage
 
         # Generate frozen, expanding-fold predictions for downstream PPO training.
         fold_metadata_parts: list[pd.DataFrame] = []

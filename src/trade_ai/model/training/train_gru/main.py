@@ -54,7 +54,7 @@ def train_gru_model(
     model_path.parent.mkdir(parents=True, exist_ok=True)
     feature_cols = list(GRU_MODEL_INPUT_COLUMNS)
 
-    # DES-1 setup DeviceType and thread limits for training
+    # DES-1 one-time setup DeviceType and thread limits for training
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cpu":
         # Reserve some CPU capacity for the two data-loader workers.
@@ -98,7 +98,7 @@ def train_gru_model(
         device,
     )
 
-    # DES-1 Selector & validation
+    # DES-1 Selector & validation stage
     selection = select_n_validate(
         len(feature_cols),
         learning_rate,
@@ -118,6 +118,8 @@ def train_gru_model(
         selector_validation_partition,
         selector_partitions,
     )
+
+    # DES-1 walk-forward OOS folds stage
 
     oos_metadata_parts: list[pd.DataFrame] = []
     oos_probability_parts: list[np.ndarray] = []
