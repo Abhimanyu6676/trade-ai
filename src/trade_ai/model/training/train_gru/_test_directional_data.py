@@ -1,0 +1,22 @@
+import pandas as pd
+
+from trade_ai.model.stock_metadata import STOCK_METADATA
+from trade_ai.model.training.train_gru.gru_sequence_builder import session_dates
+from trade_ai.model.training.util import (
+    eligible_session_dates,
+    load_stock_data,
+    prepare_directional_training_frame,
+)
+
+raw_dates, cache_dates = set(), set()
+for t in list(STOCK_METADATA.keys())[:5]:  # check first 5 tickers
+    raw = load_stock_data(t)
+    if raw is not None and not raw.empty:
+        raw_dates.update(eligible_session_dates(raw))
+    prep = prepare_directional_training_frame(t, "long", model_type="gru")
+    if prep is not None:
+        cache_dates.update(pd.to_datetime(session_dates(prep["timestamp"].dropna())))
+
+print("Exact match:", raw_dates == cache_dates)
+print("Only in raw:", sorted(raw_dates - cache_dates)[:5])
+print("Only in cache:", sorted(cache_dates - raw_dates)[:5])

@@ -14,8 +14,6 @@ APPLICATION_ENVIRONMENT_VARIABLES = (
     "OPENALGO_HOST",
     "TRADE_AI_CHAT_ORIGINS",
 )
-
-
 def load_environment() -> dict[str, str]:
     """Load the repository-root ``.env`` and return configured app settings.
 

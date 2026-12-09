@@ -9,8 +9,15 @@ import numpy as np
 import pandas as pd
 import torch
 
+from trade_ai.config.trading_config import barrier_percentages
 from trade_ai.logger import logger
 from trade_ai.model.dataStore import dataStore
+from trade_ai.model.modelTypes import (
+    PREDICTION_MODELS,
+    DirectionPredictionBreakdown,
+    ModelPredictionBreakdown,
+    PredictionBreakdown,
+)
 from trade_ai.openalgo.openalgo_client import TYPE_OPENALGO_EXCHANGE, openalgo
 from trade_ai.util import candles_to_dataframe, merge_ohlcv_history
 
@@ -20,7 +27,8 @@ from .features import (
     compute_normalized_features,
 )
 from .models import GRUTradingBrain, get_model_manager
-from .training.gru_sequence_builder import (
+from .training.trading_env import UNIFIED_ACTIONS, build_meta_observation
+from .training.train_gru.gru_sequence_builder import (
     DEFAULT_SEQUENCE_LENGTH,
     latest_session_sequence,
 )
@@ -36,94 +44,251 @@ class PredictionError(Exception):
         self.status_code = status_code
 
 
+def _class_prediction(probabilities: np.ndarray) -> ModelPredictionBreakdown:
+    """Represent class probabilities and their predicted trade outcome."""
+    return ModelPredictionBreakdown(
+        probabilities=probabilities.tolist(),
+        predicted_class=(-1, 0, 1)[int(np.argmax(probabilities))],
+    )
+
+
 def predict(
     raw_df: pd.DataFrame,
     ticker: str,
     sequence_length: int = DEFAULT_SEQUENCE_LENGTH,
-) -> tuple[int, float, dict]:
-    """Generate an ensemble prediction without changing loaded model state."""
+    portfolio_position: float = 0.0,
+    unrealized_return: float = 0.0,
+    bars_in_position: int = 0,
+    barrier_multiplier: float = 1.0,
+    target_model: PREDICTION_MODELS = "meta_ensemble",
+) -> tuple[int | None, float, PredictionBreakdown]:
+    """Generate a requested specialist or meta-ensemble prediction."""
     normalized_df = merge_ohlcv_history(raw_df)
-    return _predict_normalized(normalized_df, ticker, sequence_length)
+    return _predict_normalized(
+        normalized_df,
+        ticker,
+        sequence_length,
+        portfolio_position=portfolio_position,
+        unrealized_return=unrealized_return,
+        bars_in_position=bars_in_position,
+        barrier_multiplier=barrier_multiplier,
+        target_model=target_model,
+    )
 
 
 def _predict_normalized(
     raw_df: pd.DataFrame,
     ticker: str,
     sequence_length: int,
-) -> tuple[int, float, dict]:
-    """Run the model ensemble on chronological, deduplicated OHLCV rows."""
+    portfolio_position: float = 0.0,
+    unrealized_return: float = 0.0,
+    bars_in_position: int = 0,
+    barrier_multiplier: float = 1.0,
+    target_model: PREDICTION_MODELS = "meta_ensemble",
+) -> tuple[int | None, float, PredictionBreakdown]:
+    """Run the selected frozen specialist or the full policy on candles."""
     model_manager = get_model_manager()
-    lgb_model = model_manager.get_model("lgb")
-    gru_model = model_manager.get_model("gru")
 
-    if lgb_model is None and gru_model is None:
-        logger.warning("No trained models are loaded.")
-        return 0, 0.0, {"error": "Models not loaded"}
+    if target_model != "meta_ensemble":
+        model = model_manager.get_model(target_model)
+        if model is None:
+            raise PredictionError(f"Requested model {target_model} is unavailable", 503)
 
-    df_lgb_feat = compute_normalized_features(raw_df, ticker, model_type="lgb")
-    df_gru_feat = compute_normalized_features(raw_df, ticker, model_type="gru")
-
-    lgb_feature_cols = list(LGB_MODEL_INPUT_COLUMNS)
-    gru_feature_cols = list(GRU_MODEL_INPUT_COLUMNS)
-
-    if df_lgb_feat.empty:
-        return 0, 0.0, {"error": "Insufficient data after feature warmup"}
-
-    latest_snapshot = df_lgb_feat[lgb_feature_cols].iloc[[-1]]
-    sequence_features = latest_session_sequence(
-        df_gru_feat,
-        gru_feature_cols,
-        sequence_length=sequence_length,
-    )
-
-    lgb_probs = None
-    gru_probs = None
-
-    if isinstance(lgb_model, lgb.Booster):
-        raw_lgb_pred = lgb_model.predict(latest_snapshot)
-        pred_arr = np.asarray(raw_lgb_pred)
-        if pred_arr.ndim > 0 and len(pred_arr) > 0:
-            lgb_probs = pred_arr[0] if pred_arr.ndim > 1 else pred_arr
-
-    if isinstance(gru_model, GRUTradingBrain) and sequence_features is not None:
-        with torch.inference_mode():
+        family = target_model.rsplit("_", maxsplit=1)[1]
+        if family == "lgb":
+            if not isinstance(model, lgb.Booster):
+                raise PredictionError(
+                    f"Requested model {target_model} has an invalid model type", 500
+                )
+            model_features = compute_normalized_features(
+                raw_df, ticker, model_type="lgb"
+            )
+            if model_features.empty:
+                raise PredictionError("Insufficient data after feature warmup", 422)
+            latest_features = model_features[list(LGB_MODEL_INPUT_COLUMNS)].iloc[[-1]]
+            model_probabilities = np.asarray(
+                model.predict(latest_features), dtype=np.float64
+            )
+            model_probabilities = (
+                model_probabilities[0]
+                if model_probabilities.ndim > 1
+                else model_probabilities
+            )
+        else:
+            if not isinstance(model, GRUTradingBrain):
+                raise PredictionError(
+                    f"Requested model {target_model} has an invalid model type", 500
+                )
+            model_features = compute_normalized_features(
+                raw_df, ticker, model_type="gru"
+            )
+            if model_features.empty:
+                raise PredictionError("Insufficient data after feature warmup", 422)
+            sequence_features = latest_session_sequence(
+                model_features,
+                list(GRU_MODEL_INPUT_COLUMNS),
+                sequence_length=sequence_length,
+            )
+            if sequence_features is None:
+                raise PredictionError(
+                    f"Newest session has fewer than {sequence_length} valid GRU rows",
+                    422,
+                )
+            model.eval()
             x_tensor = (
                 torch.tensor(sequence_features, dtype=torch.float32)
                 .unsqueeze(0)
                 .to(model_manager.device)
             )
-            logits = gru_model(x_tensor)
-            gru_probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
-    elif isinstance(gru_model, GRUTradingBrain):
-        logger.warning(
-            "Newest session has fewer than %d valid rows for GRU inference.",
-            sequence_length,
-        )
+            with torch.inference_mode():
+                model_probabilities = (
+                    torch.softmax(model(x_tensor), dim=1).cpu().numpy()[0]
+                )
 
-    if lgb_probs is not None and gru_probs is not None:
-        final_probs = (0.5 * lgb_probs) + (0.5 * gru_probs)
-    elif lgb_probs is not None:
-        final_probs = lgb_probs
-    elif gru_probs is not None:
-        final_probs = gru_probs
-    else:
+        if model_probabilities.shape != (3,):
+            raise PredictionError(
+                f"Requested model {target_model} did not return three class probabilities",
+                500,
+            )
+        model_prediction = _class_prediction(model_probabilities)
+        family = target_model.rsplit("_", maxsplit=1)[1]
+        direction = target_model.split("_", maxsplit=1)[0]
+        direction_prediction = DirectionPredictionBreakdown(
+            lgb=model_prediction if family == "lgb" else None,
+            gru=model_prediction if family == "gru" else None,
+            ensemble_probabilities=None,
+        )
         return (
-            0,
-            0.0,
-            {
-                "error": "No inference result; newest session lacks a complete GRU sequence"
-            },
+            None,
+            float(model_probabilities[2]),
+            PredictionBreakdown(
+                target_model=target_model,
+                signal=None,
+                long=direction_prediction if direction == "long" else None,
+                short=direction_prediction if direction == "short" else None,
+                meta_action=None,
+                position_size=None,
+                barrier_multiplier=None,
+                take_profit_pct=None,
+                stop_loss_pct=None,
+            ),
         )
 
-    class_mapping = {0: -1, 1: 0, 2: 1}
-    best_class_idx = int(np.argmax(final_probs))
-    signal = class_mapping[best_class_idx]
-    confidence = float(final_probs[best_class_idx])
-    breakdown = {
-        "lgb_probabilities": lgb_probs.tolist() if lgb_probs is not None else None,
-        "gru_probabilities": gru_probs.tolist() if gru_probs is not None else None,
-        "ensemble_probabilities": final_probs.tolist(),
-    }
+    model_keys = ("long_lgb", "long_gru", "short_lgb", "short_gru")
+    models = {key: model_manager.get_model(key) for key in model_keys}
+    missing_models = [key for key, model in models.items() if model is None]
+    if missing_models:
+        logger.warning("Base models are not loaded: %s", ", ".join(missing_models))
+        raise PredictionError(
+            "Base models unavailable: " + ", ".join(missing_models), 503
+        )
+    meta_agent = model_manager.get_meta_agent()
+    if meta_agent is None:
+        raise PredictionError("Validated RL meta-agent is not available", 503)
+
+    df_lgb_feat = compute_normalized_features(raw_df, ticker, model_type="lgb")
+    df_gru_feat = compute_normalized_features(raw_df, ticker, model_type="gru")
+    if df_lgb_feat.empty or df_gru_feat.empty:
+        raise PredictionError("Insufficient data after feature warmup", 422)
+
+    latest_lgb = df_lgb_feat[list(LGB_MODEL_INPUT_COLUMNS)].iloc[[-1]]
+    sequence_features = latest_session_sequence(
+        df_gru_feat,
+        list(GRU_MODEL_INPUT_COLUMNS),
+        sequence_length=sequence_length,
+    )
+    # TODO: Fall back to the available LightGBM specialists when the latest
+    # session lacks a full GRU sequence; update the sequence-builder note too.
+    if sequence_features is None:
+        raise PredictionError(
+            f"Newest session has fewer than {sequence_length} valid GRU rows", 422
+        )
+
+    probabilities: dict[str, np.ndarray] = {}
+    with torch.inference_mode():
+        for direction in ("long", "short"):
+            lgb_model = models[f"{direction}_lgb"]
+            gru_model = models[f"{direction}_gru"]
+            if not isinstance(lgb_model, lgb.Booster) or not isinstance(
+                gru_model, GRUTradingBrain
+            ):
+                raise PredictionError(f"{direction} model types are invalid", 500)
+            lgb_values = np.asarray(lgb_model.predict(latest_lgb), dtype=np.float64)
+            lgb_values = lgb_values[0] if lgb_values.ndim > 1 else lgb_values
+            x_tensor = (
+                torch.tensor(sequence_features, dtype=torch.float32)
+                .unsqueeze(0)
+                .to(model_manager.device)
+            )
+            gru_values = torch.softmax(gru_model(x_tensor), dim=1).cpu().numpy()[0]
+            probabilities[f"{direction}_lgb"] = np.asarray(lgb_values, dtype=np.float64)
+            probabilities[f"{direction}_gru"] = np.asarray(gru_values, dtype=np.float64)
+
+    latest = df_lgb_feat.iloc[-1]
+    try:
+        observation = build_meta_observation(
+            probabilities,
+            float(latest["ATR_14_1m"]),
+            float(latest["Vol_Ratio_10_30_1m"]),
+            portfolio_position,
+            unrealized_return,
+            bars_in_position,
+            barrier_multiplier,
+        )
+        raw_action, _ = meta_agent.predict(observation, deterministic=True)
+        action_index = int(np.asarray(raw_action).reshape(-1)[0])
+        if not 0 <= action_index < len(UNIFIED_ACTIONS):
+            raise ValueError("RL agent returned an action outside its schema")
+    except Exception as error:
+        logger.exception("RL meta-agent inference failed for %s", ticker)
+        raise PredictionError(
+            f"RL meta-agent inference failed: {error!s}", 500
+        ) from error
+
+    position, selected_barrier_multiplier = UNIFIED_ACTIONS[action_index]
+    position = float(position)
+    effective_barrier_multiplier: float | None = None
+    if position:
+        effective_barrier_multiplier = selected_barrier_multiplier
+        if portfolio_position and np.sign(position) == np.sign(portfolio_position):
+            effective_barrier_multiplier = barrier_multiplier
+    take_profit_pct: float | None = None
+    stop_loss_pct: float | None = None
+    if position:
+        assert effective_barrier_multiplier is not None
+        take_profit_pct, stop_loss_pct = barrier_percentages(
+            "long" if position > 0 else "short",
+            effective_barrier_multiplier,
+        )
+    signal = 1 if position > 0 else -1 if position < 0 else 0
+    long_probs = 0.5 * (probabilities["long_lgb"] + probabilities["long_gru"])
+    short_probs = 0.5 * (probabilities["short_lgb"] + probabilities["short_gru"])
+    confidence = (
+        float(long_probs[2])
+        if signal > 0
+        else float(short_probs[2])
+        if signal < 0
+        else 0.0
+    )
+    breakdown = PredictionBreakdown(
+        target_model=target_model,
+        signal=signal,
+        long=DirectionPredictionBreakdown(
+            lgb=_class_prediction(probabilities["long_lgb"]),
+            gru=_class_prediction(probabilities["long_gru"]),
+            ensemble_probabilities=long_probs.tolist(),
+        ),
+        short=DirectionPredictionBreakdown(
+            lgb=_class_prediction(probabilities["short_lgb"]),
+            gru=_class_prediction(probabilities["short_gru"]),
+            ensemble_probabilities=short_probs.tolist(),
+        ),
+        meta_action=action_index,
+        position_size=abs(position),
+        barrier_multiplier=effective_barrier_multiplier,
+        take_profit_pct=take_profit_pct,
+        stop_loss_pct=stop_loss_pct,
+    )
     return signal, confidence, breakdown
 
 
@@ -132,7 +297,12 @@ async def predict_with_history(
     exchange: TYPE_OPENALGO_EXCHANGE,
     supplied_candles: list[dict[str, Any]] | None,
     sessions: int = 30,
-) -> tuple[pd.DataFrame, int, float, dict[str, Any]]:
+    portfolio_position: float = 0.0,
+    unrealized_return: float = 0.0,
+    bars_in_position: int = 0,
+    barrier_multiplier: float = 1.0,
+    target_model: PREDICTION_MODELS = "meta_ensemble",
+) -> tuple[pd.DataFrame, int | None, float, PredictionBreakdown]:
     """Fetch prior history, combine target-day candles, and run inference."""
     try:
         target_date = datetime.date.today()
@@ -154,9 +324,7 @@ async def predict_with_history(
             ticker,
             exchange,
             target_date,
-            sessions=min(
-                MAX_PREDICTION_LOOKBACK_SESSIONS, max(30, sessions)
-            ),
+            sessions=min(MAX_PREDICTION_LOOKBACK_SESSIONS, max(30, sessions)),
         )
         if history is None or history.empty:
             raise PredictionError(
@@ -179,7 +347,16 @@ async def predict_with_history(
 
         # Prediction-day candles are transient; dataStore retains prior sessions only.
         combined = await asyncio.to_thread(merge_ohlcv_history, history, supplied_frame)
-        return await asyncio.to_thread(predict_from_dataframe, ticker, combined)
+        return await asyncio.to_thread(
+            predict_from_dataframe,
+            ticker,
+            combined,
+            portfolio_position,
+            unrealized_return,
+            bars_in_position,
+            barrier_multiplier,
+            target_model=target_model,
+        )
     except PredictionError:
         raise
     except Exception as error:
@@ -188,18 +365,25 @@ async def predict_with_history(
 
 
 def predict_from_dataframe(
-    ticker: str, df: pd.DataFrame
-) -> tuple[pd.DataFrame, int, float, dict[str, Any]]:
+    ticker: str,
+    df: pd.DataFrame,
+    portfolio_position: float = 0.0,
+    unrealized_return: float = 0.0,
+    bars_in_position: int = 0,
+    barrier_multiplier: float = 1.0,
+    target_model: PREDICTION_MODELS = "meta_ensemble",
+) -> tuple[pd.DataFrame, int | None, float, PredictionBreakdown]:
     """Run inference on a pre-merged chronological candle frame."""
     signal, confidence, breakdown = _predict_normalized(
         df,
         ticker,
         DEFAULT_SEQUENCE_LENGTH,
+        portfolio_position=portfolio_position,
+        unrealized_return=unrealized_return,
+        bars_in_position=bars_in_position,
+        barrier_multiplier=barrier_multiplier,
+        target_model=target_model,
     )
-    if "error" in breakdown:
-        message = str(breakdown["error"])
-        status_code = 503 if message == "Models not loaded" else 422
-        raise PredictionError(message, status_code)
     logger.info(
         "Prediction result for %s: signal=%s, confidence=%.4f, "
         "candles_processed=%s, latest_candle=%s, breakdown=%s",

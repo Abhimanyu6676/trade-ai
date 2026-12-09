@@ -1,121 +1,173 @@
-# Model Training Lifecycle
+# Training lifecycle
 
-`train_master.py` accepts `gru`, `lgb`, or `both` (default). With `both`, it
-trains LightGBM first and GRU second.
+This guide owns the end-to-end training pipeline, chronological data splits,
+commands, failure handling, and artifact handoff. Implementation details for
+each stage live in the linked module notes.
 
-Both trainers use the ticker keys in `model/stock_metadata.py` as their
-training universe. Adding a ticker there includes it in both models' next
-training run; GRU still excludes the metadata columns from its inputs. Newly
-added sector categories require LightGBM retraining to learn those categories.
+## Trading and label contract
 
-## Steps
+[`trading_config.py`](../../config/trading_config.py) defines trading rules,
+label barriers, artifact paths, and simulator assumptions.
 
-1. **Select models.** Resolve the requested selection to the model names to train.
-2. **Back up checkpoints.** Copy existing selected model files to timestamped
-   backups, including LightGBM schema manifests. Missing files are skipped.
-3. **Unload selected models.** Clear their in-memory manager references before
-   training.
-4. **Prepare and train LightGBM** when selected. For each ticker, load cached
-   OHLCV history from `training/tickData/` or fetch and cache it there. Normalize
-   candle columns, parse and sort timestamps oldest-to-newest, and keep only
-   the last row per timestamp before computing features and Triple Barrier labels.
-   Label generation precomputes timestamp components and reports progress every
-   50,000 eligible entries. Drop rows with missing targets. Split each ticker
-   chronologically into 80% training and 20%
-   validation rows, then purge up to 60 feature rows before each validation
-   boundary so training labels cannot inspect validation-period candles. Combine
-   the per-ticker splits and train up to 500 rounds. Training and validation
-   row counts and class distributions are logged; LightGBM reports both losses
-   every 50 rounds and uses validation loss for early stopping after 50 rounds
-   without improvement. Labels compare future candle closes against a take-profit
-   barrier 1% above the entry close and a stop-loss barrier 0.5% below it. The
-   barrier percentages no longer depend on ATR. Checkpoints made with an earlier
-   label schema are rejected and require retraining.
-   The selected checkpoint is saved only if its validation logloss beats the
-   training class-prior baseline. Its sidecar records label schema version,
-   selected iteration, and validation metrics. For cache misses in
-   either trainer, the shared `training/util.py` helpers use OpenAlgo to request
-   distinct inclusive 30-calendar-day chunks, with up to three attempts per
-   chunk. A chunk that fails all attempts aborts that ticker's download rather
-   than using partial history. Empty chunks before the first non-empty history
-   response are treated as pre-listing periods and skipped. After history
-   starts, an empty chunk is retried and then aborts the ticker to prevent a
-   gap; if every chunk is empty, the ticker is skipped and no CSV is cached.
-   Inclusive chunks advance from the previous end date to the next calendar day,
-   so adjacent ranges do not omit a date. The shared helper logs cache hits,
-   requested date ranges, retries, failures, empty results, and successful cache
-   writes. Save the checkpoint only when the validation baseline check passes;
-   otherwise keep the existing artifact unchanged.
-5. **Prepare and train GRU** when selected. For each ticker, split labeled rows
-   chronologically into 80% training and 20% validation, then purge up to 60
-   candle rows before the validation boundary so training labels cannot inspect
-   validation-period candles. Rows with missing targets may provide sequence
-   context, but each sequence must end on a labeled row and stay within one
-   session. Each epoch logs per-ticker training and validation loss/accuracy,
-   sequence counts, and the initial split's class counts, plus aggregate epoch
-   metrics. Each ticker's features, labels, splits, and windows are prepared once
-   and retained in memory for reuse across epochs; validation runs one ticker at
-   a time. GRU accepts an epoch limit from 5 through 20; it always trains at
-   least 5 epochs, then stops if validation loss has not improved for 3
-   consecutive epochs, or at the 20-epoch limit. It saves the checkpoint with
-   the best validation loss. The checkpoint includes the feature schema version
-   and ordered input-column names. Each trainer selects its model-specific
-   schema; GRU excludes static metadata, while LightGBM includes fixed integer
-   codes for `Cap` and `Sector` and declares them as categorical. When adding a
-   sector, append a stable code, map unknown tickers to `Other`, and retrain
-   LightGBM. Both models exclude raw OHLCV from model inputs. See
-   `../features.md` for counts and full input lists. GRU training raises an
-   error if no valid train and validation sequences are available.
-6. **Reload selected models after success.** The `finally` block reloads the
-   selected models only if every selected trainer returned successfully. If a
-   trainer raises an error, reload is skipped and the selected models remain
-   unloaded in the current process until they are explicitly reloaded or the app
-   restarts. A schema mismatch during a successful run still leaves that model
-   unloaded and requires retraining.
+- Long labels use a +1.0% target and -0.5% stop; short labels mirror those at
+  -1.0% and +0.5%.
+- Classes are trade-relative: `1` means target first, `-1` means stop first,
+  and `0` means timeout.
+- Entries run 10:00–14:30. Look-ahead ends at 60 bars, the session boundary, or
+  15:15. Candle times are at open, so 15:14 is eligible and 15:15 is excluded.
+- PPO can scale both baseline barriers by 0.75, 1.0, or 1.25, preserving the
+  2:1 target-to-stop ratio.
 
-The default GRU run allows up to 20 epochs, with a minimum of 5, uses 30
-candles per sequence, and batches of 256. Early stopping uses a patience of 3
-epochs after the minimum training period.
-Checkpoint files are under `src/trade_ai/model/.run_cache/`:
-`lgb_trading_model_v{FEATURE_SCHEMA_VERSION}.txt` with its `.schema.json`
-manifest, and `gru_trading_model_v{FEATURE_SCHEMA_VERSION}.pth` with schema
-metadata in the checkpoint. See `../features.md` for the active feature schema
-version and model input inventories.
+Increment `SCHEMA_VERSION` when features, labels, directional meaning, PPO
+observations, or actions change. Feature and label versions are also recorded
+in manifests. Feature definitions and scaling rules belong in
+[features.md](../features.md).
 
-Run training in the foreground from the repository root with:
+## Run training
+
+[`train_master/main.py`](train_master/main.py) parses runner mode and stage
+choices, loads the environment, then dispatches work. Its stable component map
+is in the [coordinator notes](train_master/main.md). Interactive sessions ask
+for mode and stages. Non-interactive runs default to single-thread; use
+`--single-thread` or `--multi-thread` to choose explicitly.
+
+Supported stage flags are `--long_lgb`, `--long_gru`, `--short_lgb`,
+`--short_gru`, `--meta_ensemble`, `--download`, and `--all`. An interactive
+stage selector preselects command-line choices for confirmation. Empty or
+cancelled selections exit without starting a stage.
 
 ```sh
-uv run python -m trade_ai.model.training.train_master [gru|lgb|both]
+# Download missing history, train all four specialists, then train PPO.
+uv run python -m trade_ai.model.training.train_master.main --all
+
+# Run those stages with tmux workers.
+uv run python -m trade_ai.model.training.train_master.main --multi-thread --all
+
+# Train one specialist or PPO using existing history and OOS artifacts.
+uv run python -m trade_ai.model.training.train_master.main --short_gru
+uv run python -m trade_ai.model.training.train_master.main --meta_ensemble
 ```
 
-## Run training in the background
-
-To keep training running after closing the terminal, launch it with `nohup`
-from the repository root. The command creates a timestamped log under `logs/`
-and saves the process ID to `logs/train.pid`:
+Use `--download` with model flags to fetch missing data before training. The
+multi-thread runner requires `tmux`; the single-thread runner does not.
+For long runs over SSH, start the coordinator inside tmux so it can keep
+collecting stage results after the connection closes:
 
 ```sh
-mkdir -p logs
-LOG_FILE="logs/train_both_$(date +%Y%m%d_%H%M%S).log"
-nohup uv run python -m trade_ai.model.training.train_master both >"$LOG_FILE" 2>&1 </dev/null &
-TRAIN_PID=$!
-printf '%s\n' "$TRAIN_PID" > logs/train.pid
-printf 'Training PID: %s\nLog file: %s\n' "$TRAIN_PID" "$LOG_FILE"
+# Start a named tmux session for the training coordinator.
+tmux new -s trade-ai-training
+
+# Run the coordinator in that session.
+uv run python -m trade_ai.model.training.train_master.main --multi-thread --all
 ```
 
-Follow the latest background training log (or use the specific path printed at
-launch):
+Detach with `Ctrl+B`, then `D`; reconnect with `tmux attach -t trade-ai-training`.
 
-```sh
-tail -f "$(ls -t logs/train_both_*.log | head -n 1)"
-```
+## Data preparation and chronological splits
 
-Check whether the process is still running with:
+The ticker universe comes from [`stock_metadata.py`](../stock_metadata.py).
+Trainers load local CSVs through [`util.py`](util.py); model stages do not
+download history themselves. `--download` invokes the shared downloader, which
+requests adjacent inclusive 30-calendar-day OpenAlgo chunks with up to three
+attempts. Empty initial chunks are skipped until history begins; an empty chunk
+after that rejects the download to avoid saving a gap. Failed downloads are not
+cached. The current download window ends 2026-07-31; tickers listed later are
+skipped unless a newer local CSV exists.
 
-```sh
-ps -p "$(cat logs/train.pid)" -o pid,stat,etime,cmd
-```
+Every ticker uses the same pooled chronological session boundaries:
 
-If `ps` prints no process, the run has exited; inspect the log's final lines
-for its outcome. Successful completion logs `Training completed successfully`
-for the selected models, while errors are logged with the failure details.
+1. The oldest 55% fits the initial model.
+2. The next 15% selects LightGBM rounds or the GRU epoch.
+3. The next 20% supplies four expanding walk-forward OOS folds.
+4. The newest 10% is a final holdout, reported after selection and never used
+   to choose a candidate.
+
+Up to 60 candle rows are purged before fit boundaries so label look-ahead does
+not cross between partitions. Missing or insufficient ticker histories are
+logged and skipped. Date partitions are chronological across tickers, not
+randomized.
+
+[`prepare_directional_training_frame()`](util.py) loads one ticker, builds its
+model features, and attaches direction-specific labels. LightGBM trains on
+individual rows. GRU trains on valid same-session sequences and attaches each
+label to its endpoint. Its loader combines ticker windows into globally
+shuffled batches through vectorized dataset fetching. GRU runtime precision may
+use hardware-supported bfloat16 autocast on CPU or CUDA; the CUDA path still
+needs validation-metric and prediction comparison against float32. See the
+[GRU notes](train_gru/main.md) for module responsibilities, loader behavior,
+and the CUDA comparison TODO. The
+[sequence-builder notes](train_gru/gru_sequence_builder.md) describe window
+boundaries and context rows.
+
+## Specialist stages
+
+Long and short wrappers bind direction while sharing each model-family trainer:
+[LightGBM](train_lgb/main.md) and [GRU](train_gru/main.md). Each specialist
+selects its training settings on chronological validation data, then creates a
+fresh model for each OOS fold using only earlier dates. After OOS generation,
+it refits before the final holdout with the selected rounds or epoch fixed.
+GRU predictions require a full valid same-session sequence.
+
+## OOS predictions and PPO
+
+Each specialist writes OOS and final-holdout predictions with ticker,
+timestamp, market context, fold ID, and exclusive training cutoff. Manifests
+store schemas and checkpoint hashes. [`oos_data.py`](rl/oos_data.py) joins only
+aligned predictions and verifies provenance; PPO rejects missing, stale, or
+mismatched streams.
+
+PPO fits on the earlier 80% of OOS sessions and selects its policy on the later
+20%. It saves a candidate only when selection reward beats the flat baseline.
+It then reports results on available final-holdout episodes; that report does
+not gate saving. The [PPO trainer notes](train_rl/main.md) describe checkpoint
+selection and validation. The [simulation contract](trading_env.md) documents
+observations, actions, and reward assumptions.
+
+The simulator uses close-to-close returns, a 60-bar cap, estimated 5 bp one-way
+costs, disagreement entry costs, and drawdown penalties. It does not model
+intrabar ordering, spread, market impact, partial fills, or broker execution.
+
+## Coordinator behavior and failure handling
+
+The [sequential runner](train_master/sequence_runner.py) runs download,
+direction groups, then PPO in order. The [parallel runner](train_master/parallel_runner.py)
+starts selected stages in tmux sessions and stores separate logs and status
+files under `.run_cache/training-logs/<run-id>/`. The
+[stage selector](train_master/selector_helper.py) parses mode and stage choices;
+[`tmux_helper.py`](train_master/tmux_helper.py) manages worker sessions.
+
+Partial ticker-download failures warn and training continues with available
+data. A download-only command fails if any ticker download fails. Long and
+short groups run independently; LightGBM runs before GRU within each group,
+and peer specialists continue after a failure. PPO runs only after selected
+base stages succeed. A PPO-only command uses current OOS files. The coordinator
+returns failure if a required stage fails.
+
+Tmux workers are bootstrapped through [`train_master/main.py`](train_master/main.py)
+so they load the repository environment before dispatch. Each worker writes
+its exit status even when a stage fails; the parent collects results from all
+workers. Running the coordinator itself inside tmux lets it continue waiting
+after an SSH connection closes.
+
+## Artifacts and deployment
+
+Artifacts live under `src/trade_ai/model/.run_cache/`:
+
+- `long/` and `short/` contain LightGBM checkpoints and schema sidecars, plus
+  GRU checkpoints.
+- `rl/meta_agent.zip` and `rl/meta_agent.schema.json` contain the policy and
+  its observation/action contract.
+- `rl/oos/` contains each specialist's OOS and final-holdout CSVs with schema
+  sidecars.
+
+The model manager validates trading, feature, label, direction, and ordered
+input schemas. It loads PPO only when its observation/action contract matches
+and its recorded hashes match all four base checkpoints. Updating a base model
+invalidates the existing policy until PPO is retrained against those
+checkpoints.
+
+Training does not initialize the inference model manager, back up or unload
+serving models, or reload artifacts in the running app. Run training on the
+training host, deploy artifacts to the inference host, then restart or reload
+that service. The final holdout is a report, not evidence of live profitability;
+repeated tuning after viewing it can contaminate it.

@@ -1,0 +1,70 @@
+# GRU trainer
+
+[`main.py`](main.py) trains the shared long or short GRU specialist. The
+[training lifecycle guide](../training.md) owns the shared split, OOS, and
+artifact sequence; these notes describe this trainer's implementation.
+
+## Data and batches
+
+- [`gru_sequence_builder.py`](gru_sequence_builder.py) provides the shared
+  30-candle default and finds windows contained within one calendar date. See
+  the [sequence notes](gru_sequence_builder.md) for training and inference
+  boundaries.
+- The trainer prepares each ticker's model inputs once, caches the arrays, and
+  rebuilds chronological partitions from that cache for validation, OOS folds,
+  and final fitting.
+- Fit windows use `TRAIN_WINDOW_STRIDE = 4`; validation, OOS, and final
+  predictions use every eligible endpoint.
+- [`SlidingWindowDataset`](sliding_window_dataset.py) stores per-ticker
+  windows. [`ConcatSlidingWindowDataset`](concat_sliding_window_dataset.py)
+  maps global shuffled indices to those datasets and gathers each sub-batch
+  through `__getitems__`, preserving sampler order across tickers.
+- Batch size is at least 2,048; CPU runs use two persistent data-loader
+  workers and cap PyTorch intra-op threads at half the logical CPU count.
+- [`training_config.py`](training_config.py) owns epoch limits, early-stopping
+  patience, fit-window stride, minimum batch size, and CPU worker count.
+- [`helper.py`](helper.py) owns cache and partition preparation, loader
+  construction, training/evaluation helpers, checkpoint saving, and runtime
+  precision selection. It enables bfloat16 autocast when the selected CPU or
+  CUDA device reports support; otherwise model operations use float32. Model
+  parameters and optimizer state remain float32, while autocast chooses the
+  operations run in bfloat16.
+- CUDA autocast can change training and validation numerics, epoch selection,
+  and predictions relative to float32. **TODO:** on a CUDA device, compare
+  validation loss/accuracy and final predictions against a float32 run before
+  treating the CUDA path as accuracy-equivalent.
+- [`_test_concat_sliding_window_dataset.py`](_test_concat_sliding_window_dataset.py)
+  is a manual benchmark and bit-for-bit batch comparison against
+  `ConcatDataset`. [`_test_directional_data.py`](_test_directional_data.py)
+  compares eligible session dates from raw and prepared data.
+
+## Epoch selection and refits
+
+The selector trains for 5 to 20 epochs and uses chronological validation loss
+to choose the epoch count. It stops after three epochs without improvement once
+the five-epoch minimum is reached. Each of the four expanding OOS folds then
+fits a fresh model for that selected count. The final model is refit before the
+newest 10% holdout, which is forecast once for reporting.
+
+The checkpoint stores its direction, ordered feature names, schema versions,
+selection metrics, fold count, and final-fit cutoff. OOS and final-holdout
+probabilities are written through [`rl/oos_data.py`](../rl/oos_data.py) with
+fold and training-cutoff provenance.
+
+## Entry points
+
+The master coordinator calls direction-specific wrappers:
+
+- [`train_long_gru.py`](../long/train_long_gru.py)
+- [`train_short_gru.py`](../short/train_short_gru.py)
+
+For a direct run, [`main.py`](main.py) accepts `--direction long|short`, `--epochs`,
+`--sequence-length`, `--batch-size`, and `--learning-rate`:
+
+```sh
+# Train the long-side specialist with the default sequence and batch sizes.
+uv run python -m trade_ai.model.training.train_gru.main --direction long
+```
+
+The GRU refactor constraints are in
+[`breakdown_rules.md`](breakdown_rules.md).

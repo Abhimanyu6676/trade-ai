@@ -7,7 +7,9 @@ from typing import Literal, cast
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field, field_validator
 
+from trade_ai.config.trading_config import BARRIER_MULTIPLIERS
 from trade_ai.logger import logger
+from trade_ai.model.modelTypes import PREDICTION_MODELS, PredictionBreakdown
 from trade_ai.model.prediction_engine import (
     MAX_PREDICTION_LOOKBACK_SESSIONS,
     PredictionError,
@@ -25,13 +27,16 @@ router = APIRouter()
 class PredictionRequest(BaseModel):
     ticker: str = Field(min_length=1, max_length=32)
     exchange: TYPE_OPENALGO_EXCHANGE = "NSE"
-    days_back: int = Field(
-        default=7, ge=1, le=MAX_PREDICTION_LOOKBACK_SESSIONS
-    )
+    target_model: PREDICTION_MODELS = "meta_ensemble"
+    days_back: int = Field(default=7, ge=1, le=MAX_PREDICTION_LOOKBACK_SESSIONS)
     interval: Literal["1m"] = "1m"
     candles: list[OhlcvCandle] | None = Field(
         default=None, min_length=1, max_length=25000
     )
+    portfolio_position: float = Field(default=0.0, ge=-1.5, le=1.5)
+    unrealized_return: float = Field(default=0.0, ge=-1.0, le=1.0)
+    bars_in_position: int = Field(default=0, ge=0, le=60)
+    barrier_multiplier: float = Field(default=1.0)
 
     @field_validator("ticker")
     @classmethod
@@ -41,26 +46,28 @@ class PredictionRequest(BaseModel):
             raise ValueError("ticker cannot be blank")
         return ticker
 
+    @field_validator("barrier_multiplier")
+    @classmethod
+    def barrier_multiplier_must_be_supported(cls, value: float) -> float:
+        if value not in BARRIER_MULTIPLIERS:
+            raise ValueError(f"barrier_multiplier must be one of {BARRIER_MULTIPLIERS}")
+        return value
+
 
 # Prediction endpoint response and error types
-@dataclass
-class PredictionBreakdownDataType:
-    lgb_probabilities: list[float] | None
-    gru_probabilities: list[float] | None
-    ensemble_probabilities: list[float]
-
-
 @dataclass
 class PredictionResponseDataType:
     ticker: str
     exchange: Literal["NSE", "BSE"]
     days_back: int | None
     interval: Literal["1m"]
-    signal: Literal[-1, 0, 1]
+    target_model: PREDICTION_MODELS
+    signal: Literal[-1, 0, 1] | None
     confidence: float
+    position_size: float | None
     candles_processed: int
     prediction_timestamp: str
-    breakdown: PredictionBreakdownDataType
+    breakdown: PredictionBreakdown
 
 
 PredictionServerResponse = UniversalServerResponse[
@@ -92,6 +99,11 @@ async def predict(
             request.exchange,
             supplied,
             sessions=request.days_back,
+            target_model=request.target_model,
+            portfolio_position=float(request.portfolio_position),
+            unrealized_return=request.unrealized_return,
+            bars_in_position=request.bars_in_position,
+            barrier_multiplier=request.barrier_multiplier,
         )
         logger.info(
             "Sending prediction response for %s:%s: signal=%s, confidence=%.4f, "
@@ -114,17 +126,17 @@ async def predict(
                         None if request.candles is not None else request.days_back
                     ),
                     interval=request.interval,
-                    signal=cast(Literal[-1, 0, 1], int(signal)),
+                    target_model=request.target_model,
+                    signal=(
+                        cast(Literal[-1, 0, 1], int(signal))
+                        if signal is not None
+                        else None
+                    ),
                     confidence=float(confidence),
+                    position_size=breakdown.position_size,
                     candles_processed=len(candles),
                     prediction_timestamp=str(candles["timestamp"].iloc[-1]),
-                    breakdown=PredictionBreakdownDataType(
-                        lgb_probabilities=breakdown["lgb_probabilities"],
-                        gru_probabilities=breakdown["gru_probabilities"],
-                        ensemble_probabilities=breakdown[
-                            "ensemble_probabilities"
-                        ],
-                    ),
+                    breakdown=breakdown,
                 ),
             ),
         )

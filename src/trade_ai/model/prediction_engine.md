@@ -1,35 +1,63 @@
-# Ensemble Prediction Engine
+# Prediction engine
 
-Implementation: `prediction_engine.py`. The engine forecasts one of the Triple Barrier classes: `-1` (stop-loss), `0` (timeout), or `1` (take-profit). It does not place trades.
+[`prediction_engine.py`](prediction_engine.py) runs the selected model layers
+and formats their forecasts. The API returns decisions and probabilities; it
+does not place trades.
 
-## Model ownership and loading
+## Model loading
 
-- `models.py` owns the active model instances and loads both checkpoints at application startup.
-- The GRU input width is read from `gru.weight_ih_l0` in the saved state dict, so loading does not wait for a prediction or read cached candle data.
-- A missing checkpoint produces a warning to train that model first. The other model can still load and serve predictions on its own.
-- `GRUTradingBrain` is defined in `models.py`: two GRU layers, hidden size 64, and a three-class output layer.
-- The manager also owns unloading, timestamped backups, in-memory instance access, and checkpoint reloads. Training orchestration requests those operations through the manager.
+- [`models.py`](models.py) owns the active model instances and loads the four
+  directional specialists and PPO policy at application startup.
+- The GRU input width is read from `gru.weight_ih_l0` in the checkpoint, so
+  startup does not need to read candle history or wait for a prediction.
+- The default meta-ensemble requires all four base checkpoints and a
+  schema-compatible PPO checkpoint. A specialist-only request runs only its
+  selected compatible base model and does not invoke PPO.
+- `GRUTradingBrain` is defined in [`models.py`](models.py): two GRU layers, a
+  hidden size of 64, and a three-class output layer.
+- The model manager exposes unload, backup, in-memory access, and checkpoint
+  reload operations. The training coordinator
+  ([`train_master/main.py`](training/train_master/main.py)) runs separately
+  and does not manage serving models; deploy artifacts to the inference host.
 
 ## Inference flow
 
-1. The route calls `predict_with_history()`. It determines the target date from the latest supplied candle, or today when candles are omitted.
-2. It requests at least 30 prior trading sessions from `dataStore`, which uses the exchange's previous-trading-day calendar. If no caller candles were supplied, it fetches the target day's candles from OpenAlgo.
-3. Target-day candles are merged transiently with the prior history. They are not added to the in-memory history store.
-4. `predict_from_dataframe()` passes the merged frame to `predict()`. `predict()` requests currently loaded model instances from `models.py`, then calls `merge_ohlcv_history()` to normalize known OHLCV names, parse timestamps, stable-sort, and drop duplicate timestamps in favor of the later row.
-5. The raw chronological candles are independently passed through feature calculation with `model_type="lgb"` and `model_type="gru"`. The two variants scale RSI differently.
-6. LightGBM predicts from the latest valid feature row. GRU receives the last `sequence_length` valid rows from the newest calendar date only.
-7. If both models return class probabilities, the engine averages them equally. If only one returns probabilities, that model is used alone. If neither can return probabilities, the engine returns an error result. The highest-probability class maps to `-1`, `0`, or `1`; confidence is that class probability. Successful results include each model's probability array and the ensemble array in the API `breakdown` field, with class order `[-1, 0, 1]`.
+1. The route calls `predict_with_history()` and determines the target date from
+   the latest supplied candle, or from today when candles are omitted.
+2. The engine requests at least 30 prior trading sessions from the candle
+   store. If the caller supplied no candles, it fetches the target day's data
+   from OpenAlgo.
+3. Target-day candles are merged with prior history for the request and are
+   not added to the in-memory history store.
+4. `predict_from_dataframe()` passes the merged frame to
+   `_predict_normalized()`. The direct `predict()` helper normalizes its input
+   and uses the same path.
+5. The requested model family selects the feature pipeline. The meta-ensemble
+   computes both LightGBM and GRU features; a specialist request computes only
+   its own family. PPO uses relative ATR and volatility ratio as context.
+6. For the meta-ensemble, LightGBM models use the latest valid feature row.
+   GRU models use the last valid sequence from the newest calendar date.
+7. The four specialist probability vectors, volatility context, and optional
+   portfolio state become the PPO observation. PPO selects exposure, size, and
+   bracket width. The API returns a fixed `PredictionBreakdown` with nested
+   long and short specialist probabilities and root-level policy fields.
 
-## Current limitations
+A specialist-only request returns that model's class and probability vector.
+Other specialist and opposite-direction fields remain null, as do PPO signal,
+position-size, and bracket fields.
 
-- GRU training and app inference use the shared `DEFAULT_SEQUENCE_LENGTH` of 30 candles, defined in `training/gru_sequence_builder.py`.
-- Session grouping uses calendar date. It does not enforce exchange hours or exact one-minute timestamp continuity.
-- The history store requires every expected exchange trading date and logs observed intraday gaps over one minute. It does not synthesize candles for missing intervals because those intervals may have had no trades.
-- The 50/50 blend is fixed, and confidence values are not calibrated guarantees.
-- If the GRU lacks enough valid same-date rows but LightGBM is available, the result falls back to LightGBM alone.
-- `prediction_engine.py` does not change model state. `train_master.py` coordinates backup, unload, training, and reload through `models.py`.
+## Limits and related details
 
+- Training and inference share the 30-candle default in
+  [`gru_sequence_builder.py`](training/train_gru/gru_sequence_builder.py).
+- Session grouping uses calendar dates. It does not enforce exchange hours or
+  exact one-minute spacing.
+- The history store requires every expected exchange trading date and logs
+  observed intraday gaps over one minute. It does not synthesize missing
+  candles because an interval may have had no trades.
+- If the newest session has too few valid same-date GRU rows, GRU and
+  meta-ensemble requests return an insufficient-data error.
+- Confidence is a specialist probability, not a calibrated guarantee.
 
-## Pro-Tip for Maximum Speed (Optional) TODO - do not remove this until its applied
-
-    If you ever notice latency creeping up as your historical dataset grows larger, the best optimization is to compute your rolling indicators incrementally or cache the historical feature dataframe so you only append the newest live candle rather than recalculating indicators from scratch every single minute. But right now, your architecture is more than fast enough for intraday execution!
+See [features.md](features.md) for model inputs and
+[server.md](../server/server.md) for endpoint contracts.

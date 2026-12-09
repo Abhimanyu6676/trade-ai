@@ -18,3 +18,5 @@ __pycache__/
 logs
 **/logs
 logs/**
+.run_cache/
+codebase_combined.md
