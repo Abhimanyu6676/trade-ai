@@ -15,15 +15,18 @@ from trade_ai.config.trading_config import (
 )
 from trade_ai.logger import logger
 from trade_ai.model.models import GRUTradingBrain
-from trade_ai.model.stock_metadata import STOCK_METADATA
+from trade_ai.model.training.walkForwardPlanClass import WalkForwardPlanCache
 
 from ...features import FEATURE_SCHEMA_VERSION, GRU_MODEL_INPUT_COLUMNS
 from ..labeling import LABEL_SCHEMA_VERSION
 from ..rl.oos_data import write_oos_predictions
-from ..util import (
-    eligible_session_dates,
-    global_walk_forward_plan,
-    load_stock_data,
+from .gru_training_config import (
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_LEARNING_RATE,
+    DEFAULT_SEQUENCE_LENGTH,
+    EARLY_STOPPING_PATIENCE,
+    MAX_EPOCHS,
+    MIN_EPOCHS,
 )
 from .helper import (
     atomic_torch_save,
@@ -34,14 +37,6 @@ from .helper import (
     make_gru_loader,
     predict_gru_partition,
     preload_gru_ticker_cache,
-)
-from .training_config import (
-    DEFAULT_BATCH_SIZE,
-    DEFAULT_LEARNING_RATE,
-    DEFAULT_SEQUENCE_LENGTH,
-    EARLY_STOPPING_PATIENCE,
-    MAX_EPOCHS,
-    MIN_EPOCHS,
 )
 
 
@@ -58,6 +53,8 @@ def train_gru_model(
     if sequence_length < 1 or batch_size < 1:
         raise ValueError("sequence_length and batch_size must be at least 1")
 
+    feature_cols = list(GRU_MODEL_INPUT_COLUMNS)
+
     # DES-1 setup DeviceType and thread limits for training
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cpu":
@@ -66,9 +63,6 @@ def train_gru_model(
     logger.info(
         "Initializing %s GRU training pipeline on device: %s", direction, device
     )
-
-    tickers = list(STOCK_METADATA.keys())
-    feature_cols = list(GRU_MODEL_INPUT_COLUMNS)
 
     # DES-1 create the GRU model, Adam optimizer & loss function for every trainable parameter in model
     torch.manual_seed(42)
@@ -82,25 +76,7 @@ def train_gru_model(
     # The targets must be integer class indices 0, 1, or 2; the GRU dataset maps labels -1, 0, and 1 to those indices. The optimizer uses this loss to update the model’s weights.
     criterion = nn.CrossEntropyLoss()
 
-    # DES-1 shared date plan
-    # One shared date plan covers all tickers; ticker rows are never randomized
-    # into different time periods.
-    # The trainer first builds one shared chronological split from dates across all tickers. That keeps each date on the same side of the split for every ticker.
-    # The shared split uses the union of dates, For example, with a cutoff after Jan 7:
-    #   Ticker	        Training dates	    Validation dates
-    #   A (Jan 1–10)        Jan 1–7	            Jan 8–10
-    #   B (Jan 3–13)        Jan 3–7	            Jan 8–13
-    all_session_dates: set[pd.Timestamp] = set()
-    for ticker in tickers:
-        logger.info("Collecting eligible session dates for %s...", ticker)
-        raw_frame = load_stock_data(ticker)
-        if raw_frame is None or raw_frame.empty:
-            logger.warning("Skipping %s: data unavailable.", ticker)
-            continue
-        all_session_dates.update(eligible_session_dates(raw_frame))
-    if not all_session_dates:
-        raise RuntimeError("No eligible GRU training session dates were prepared.")
-    plan = global_walk_forward_plan(all_session_dates)
+    plan = WalkForwardPlanCache.plan
     ticker_cache = preload_gru_ticker_cache(
         direction,
         feature_cols,

@@ -3,49 +3,41 @@
 import asyncio
 import json
 import os
-from dataclasses import dataclass
+from collections.abc import Iterable
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import sleep
-from typing import Iterable, Literal
+from typing import Literal
 
 import numpy as np
 import pandas as pd
 
-from trade_ai.logger import logger
 from trade_ai.config.trading_config import (
     ENTRY_END_HOUR,
     ENTRY_END_MINUTE,
     ENTRY_START_HOUR,
     ENTRY_START_MINUTE,
-    Direction,
     MAX_HOLDING_PERIOD,
+    Direction,
 )
+from trade_ai.logger import logger
 from trade_ai.model.features import compute_normalized_features
 from trade_ai.model.stock_metadata import STOCK_METADATA
 from trade_ai.model.training.labeling import apply_triple_barrier
+from trade_ai.model.training.training_types import WalkForwardPlan_t
 from trade_ai.openalgo.openalgo_client import openalgo
 from trade_ai.openalgo.openalgoTypes import TYPE_OPENALGO_EXCHANGE
 from trade_ai.util import merge_ohlcv_history
 
+from .training_config import (
+    SELECTION_END_FRACTION,
+    SELECTION_FIT_FRACTION,
+    WALK_FORWARD_FOLD_COUNT,
+    WALK_FORWARD_OOS_END_FRACTION,
+)
+
 TICK_DATA_DIR = os.path.join(os.path.dirname(__file__), "tickData")
-
-
-@dataclass(frozen=True)
-class WalkForwardPlan:
-    """Shared whole-session boundaries for selection, PPO folds, and holdout."""
-
-    validation_start: pd.Timestamp
-    oos_start: pd.Timestamp
-    final_holdout_start: pd.Timestamp
-    oos_folds: tuple[tuple[pd.Timestamp, pd.Timestamp], ...]
-
-
-SELECTION_FIT_FRACTION = 0.55
-SELECTION_END_FRACTION = 0.70
-WALK_FORWARD_OOS_END_FRACTION = 0.90
-WALK_FORWARD_FOLD_COUNT = 4
 
 
 def atomic_write_json(path: str | Path, data: dict[str, object]) -> None:
@@ -89,7 +81,9 @@ def global_chronological_boundaries(
     ]
     labeled_dates = [values for values in labeled_dates if not values.empty]
     if not labeled_dates:
-        raise RuntimeError("No labeled timestamps are available for chronological splits")
+        raise RuntimeError(
+            "No labeled timestamps are available for chronological splits"
+        )
     pooled_timestamps = pd.to_datetime(pd.concat(labeled_dates, ignore_index=True))
     return global_session_date_boundaries(
         pooled_timestamps.dt.normalize().tolist(),
@@ -103,10 +97,16 @@ def eligible_session_dates(frame: pd.DataFrame) -> set[pd.Timestamp]:
     if "timestamp" not in frame.columns:
         raise ValueError("candle frame is missing its timestamp column")
     timestamps = pd.to_datetime(frame["timestamp"], errors="coerce").dropna()
-    seconds = timestamps.dt.hour * 3600 + timestamps.dt.minute * 60 + timestamps.dt.second
+    seconds = (
+        timestamps.dt.hour * 3600 + timestamps.dt.minute * 60 + timestamps.dt.second
+    )
     start_seconds = ENTRY_START_HOUR * 3600 + ENTRY_START_MINUTE * 60
     end_seconds = ENTRY_END_HOUR * 3600 + ENTRY_END_MINUTE * 60
-    return set(timestamps.loc[(seconds >= start_seconds) & (seconds <= end_seconds)].dt.normalize())
+    return set(
+        timestamps.loc[
+            (seconds >= start_seconds) & (seconds <= end_seconds)
+        ].dt.normalize()
+    )
 
 
 def global_session_date_boundaries(
@@ -123,7 +123,9 @@ def global_session_date_boundaries(
         sorted({pd.Timestamp(value).normalize() for value in session_dates})
     )
     if len(unique_dates) < 3:
-        raise RuntimeError("At least three unique session dates are required for three-way splits")
+        raise RuntimeError(
+            "At least three unique session dates are required for three-way splits"
+        )
 
     validation_index = max(
         1,
@@ -142,7 +144,7 @@ def global_session_date_boundaries(
 def global_walk_forward_plan(
     session_dates: Iterable[date | pd.Timestamp],
     fold_count: int = WALK_FORWARD_FOLD_COUNT,
-) -> WalkForwardPlan:
+) -> WalkForwardPlan_t:
     """Plan shared chronological periods over pooled ticker session dates.
 
     The first 55% fits an initial base model, the next 15% selects its epoch or
@@ -179,7 +181,7 @@ def global_walk_forward_plan(
         )
     fold_boundaries = tuple(unique_dates[index] for index in fold_indices)
     folds = tuple(zip(fold_boundaries[:-1], fold_boundaries[1:], strict=True))
-    return WalkForwardPlan(
+    return WalkForwardPlan_t(
         validation_start=unique_dates[validation_index],
         oos_start=unique_dates[oos_index],
         final_holdout_start=unique_dates[final_index],

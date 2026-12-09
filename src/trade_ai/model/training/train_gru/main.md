@@ -10,6 +10,19 @@ artifact sequence; these notes describe this trainer's implementation.
   30-candle default and finds windows contained within one calendar date. See
   the [sequence notes](gru_sequence_builder.md) for training and inference
   boundaries.
+- [`../walkForwardPlanClass.py`](../walkForwardPlanClass.py) builds the shared
+  chronological plan used by GRU and LightGBM, for both directions, from
+  eligible dates in the local raw CSVs. The plan cache is created when a base
+  trainer imports it; its session-date set is local to plan construction and
+  is not stored afterward. The raw-frame cache still holds the loaded
+  DataFrames.
+- Import or download new data before starting the trainer. CSVs added after
+  the plan cache is created are not reflected in that run's split plan; keep
+  source CSVs unchanged while training is active.
+- The raw-frame cache currently supplies dates to the plan builder.
+  `prepare_directional_training_frame()` still loads each ticker separately
+  for feature and label preparation; reuse of cached raw frames is a future
+  optimization.
 - The trainer prepares each ticker's model inputs once, caches the arrays, and
   rebuilds chronological partitions from that cache for validation, OOS folds,
   and final fitting.
@@ -21,8 +34,10 @@ artifact sequence; these notes describe this trainer's implementation.
   through `__getitems__`, preserving sampler order across tickers.
 - Batch size is at least 2,048; CPU runs use two persistent data-loader
   workers and cap PyTorch intra-op threads at half the logical CPU count.
-- [`training_config.py`](training_config.py) owns epoch limits, early-stopping
-  patience, fit-window stride, minimum batch size, and CPU worker count.
+- [`gru_training_config.py`](gru_training_config.py) owns GRU epoch limits,
+  early-stopping patience, fit-window stride, batch defaults, and CPU worker
+  count. [`../training_config.py`](../training_config.py) owns walk-forward
+  split fractions and fold count.
 - [`helper.py`](helper.py) owns cache and partition preparation, loader
   construction, training/evaluation helpers, checkpoint saving, and runtime
   precision selection. It enables bfloat16 autocast when the selected CPU or

@@ -29,3 +29,7 @@ implementations.
 
 Mode and stage flags are documented with runnable examples in the
 [training guide](../training.md).
+
+**TODO:** import the selected sequence or parallel runner only after the
+requested download stage finishes, and keep GRU cache initialization behind
+that boundary so the walk-forward plan uses the downloaded CSVs.

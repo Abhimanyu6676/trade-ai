@@ -83,8 +83,12 @@ from .gru_sequence_builder import (
     session_dates,
     valid_window_starts,
 )
+from .gru_training_config import (
+    GRU_CPU_WORKERS,
+    GRU_MIN_BATCH_SIZE,
+    TRAIN_WINDOW_STRIDE,
+)
 from .sliding_window_dataset import GRUBatch, SlidingWindowDataset
-from .training_config import GRU_CPU_WORKERS, GRU_MIN_BATCH_SIZE, TRAIN_WINDOW_STRIDE
 
 
 def atomic_torch_save(checkpoint: dict[str, object], path: Path) -> None:

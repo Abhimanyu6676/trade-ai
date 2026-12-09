@@ -50,6 +50,15 @@ uv run python -m trade_ai.model.training.train_master.main --meta_ensemble
 
 Use `--download` with model flags to fetch missing data before training. The
 multi-thread runner requires `tmux`; the single-thread runner does not.
+When new or refreshed history is imported, finish the download/import stage
+before launching model training. The shared walk-forward plan cache is built
+from local CSVs when a base trainer imports it, so data added afterward will
+not be included in that plan. Keep the CSVs unchanged for the duration of each
+training run.
+**TODO:** defer importing `sequence_runner.py` or `parallel_runner.py` until
+the requested download stage has completed, and ensure those imports cannot
+initialize the GRU plan cache early. This keeps the cache tied to the newly
+downloaded local CSVs.
 For long runs over SSH, start the coordinator inside tmux so it can keep
 collecting stage results after the connection closes:
 
@@ -87,15 +96,17 @@ not cross between partitions. Missing or insufficient ticker histories are
 logged and skipped. Date partitions are chronological across tickers, not
 randomized.
 
-[`prepare_directional_training_frame()`](util.py) loads one ticker, builds its
-model features, and attaches direction-specific labels. LightGBM trains on
-individual rows. GRU trains on valid same-session sequences and attaches each
-label to its endpoint. Its loader combines ticker windows into globally
-shuffled batches through vectorized dataset fetching. GRU runtime precision may
-use hardware-supported bfloat16 autocast on CPU or CUDA; the CUDA path still
-needs validation-metric and prediction comparison against float32. See the
-[GRU notes](train_gru/main.md) for module responsibilities, loader behavior,
-and the CUDA comparison TODO. The
+[`WalkForwardPlanCache`](walkForwardPlanClass.py) supplies the same pooled
+eligible-date plan to LightGBM and GRU, for both directions. It keeps the raw
+frames loaded for date collection; `prepare_directional_training_frame()`
+currently loads each ticker again when it builds features and labels.
+LightGBM trains on individual rows. GRU trains on valid same-session sequences
+and attaches each label to its endpoint. Its loader combines ticker windows
+into globally shuffled batches through vectorized dataset fetching. GRU runtime
+precision may use hardware-supported bfloat16 autocast on CPU or CUDA; the CUDA
+path still needs validation-metric and prediction comparison against float32.
+See the [LightGBM notes](train_lgb/main.md) for shared-plan use and the
+[GRU notes](train_gru/main.md) for loader behavior and the CUDA comparison TODO. The
 [sequence-builder notes](train_gru/gru_sequence_builder.md) describe window
 boundaries and context rows.
 

@@ -13,18 +13,16 @@ from trade_ai.config.trading_config import (
 )
 from trade_ai.logger import logger
 from trade_ai.model.stock_metadata import METADATA_FEATURE_COLUMNS, STOCK_METADATA
+from trade_ai.model.training.training_types import WalkForwardPlan_t
+from trade_ai.model.training.walkForwardPlanClass import WalkForwardPlanCache
 
 from ...features import FEATURE_SCHEMA_VERSION, LGB_MODEL_INPUT_COLUMNS
 from ..labeling import LABEL_SCHEMA_VERSION
 from ..rl.oos_data import sha256_file, write_oos_predictions
 from ..util import (
-    WalkForwardPlan,
     atomic_write_json,
     build_market_metadata,
     date_partition_row_bounds,
-    eligible_session_dates,
-    global_walk_forward_plan,
-    load_stock_data,
     prepare_directional_training_frame,
 )
 
@@ -42,7 +40,7 @@ class LightGBMPartition:
 class PreparedLightGBMData:
     """Selector data and shared date boundaries for one directional model."""
 
-    plan: WalkForwardPlan
+    plan: WalkForwardPlan_t
     selection_train: LightGBMPartition
     selection_validation: LightGBMPartition
 
@@ -73,22 +71,9 @@ class LGB_TrainingClass:
         # Keep one direction on the instance so every lifecycle stage uses the same contract.
         self.direction: Direction = direction
 
-    def _walk_forward_plan(self) -> WalkForwardPlan:
-        """Build one date plan from every ticker in the configured universe."""
-        all_session_dates: set[pd.Timestamp] = set()
-        for ticker in STOCK_METADATA:
-            raw_df = load_stock_data(ticker)
-            if raw_df is None or raw_df.empty:
-                logger.warning("Skipping %s: No data available.", ticker)
-                continue
-            all_session_dates.update(eligible_session_dates(raw_df))
-        if not all_session_dates:
-            raise RuntimeError("Training aborted: no eligible candle dates were found.")
-        return global_walk_forward_plan(all_session_dates)
-
     def _collect_partitions(
         self,
-        plan: WalkForwardPlan,
+        plan: WalkForwardPlan_t,
         requests: dict[
             str,
             tuple[pd.Timestamp | None, pd.Timestamp | None, bool, bool],
@@ -186,7 +171,7 @@ class LGB_TrainingClass:
 
     def prepare_training_data(self) -> PreparedLightGBMData:
         """Prepare chronological fit/selection slices for one directional model."""
-        plan = self._walk_forward_plan()
+        plan = WalkForwardPlanCache.plan
         partitions = self._collect_partitions(
             plan,
             {
@@ -330,7 +315,7 @@ class LGB_TrainingClass:
 
     def _train_walk_forward_fold(
         self,
-        plan: WalkForwardPlan,
+        plan: WalkForwardPlan_t,
         fold_index: int,
         fold_start: pd.Timestamp,
         fold_end: pd.Timestamp,
