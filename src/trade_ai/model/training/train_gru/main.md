@@ -26,6 +26,8 @@ artifact sequence; these notes describe this trainer's implementation.
 - The trainer prepares each ticker's model inputs once, caches the arrays, and
   rebuilds chronological partitions from that cache for validation, OOS folds,
   and final fitting.
+- `collect_gru_partitions_from_cache()` raises if any requested partition has
+  no valid sequences, before that partition reaches a loader or prediction step.
 - Fit windows use `TRAIN_WINDOW_STRIDE = 4`; validation, OOS, and final
   predictions use every eligible endpoint.
 - [`SlidingWindowDataset`](sliding_window_dataset.py) stores per-ticker

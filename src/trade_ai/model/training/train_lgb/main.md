@@ -14,9 +14,12 @@ rules.
    built from pooled eligible session dates for the configured ticker
    universe. GRU uses the same plan for both directions.
 2. After reading the shared plan, preload direction-specific ticker data with
-   [`helper.py`](helper.py). Reuse the cached pandas frames to assemble selector,
-   OOS-fold, and final-holdout partitions, then select boosting rounds on the
-   validation period.
+   [`preload_lgb_ticker_cache()`](helper.py). Use
+   [`collect_lgb_partitions_from_cache()`](helper.py) to assemble selector,
+   OOS-fold, and final-holdout partitions from the cached pandas frames, then
+   prepare model-ready data with [`make_lgb_loader()`](helper.py) before fitting.
+   The helper wraps each row partition as a LightGBM `Dataset`; LightGBM manages
+   its boosting rounds internally, unlike GRU's batch-iterating data loader.
 3. Keep `Cap` and `Sector` as LightGBM categorical inputs. Reject the run when
    validation multi-logloss does not beat the training class-prior baseline;
    the existing checkpoint and prediction streams remain untouched.

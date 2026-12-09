@@ -55,6 +55,8 @@ def train_gru_model(
     if sequence_length < 1 or batch_size < 1:
         raise ValueError("sequence_length and batch_size must be at least 1")
 
+    model_path, _ = model_artifact_paths(direction, "gru")
+    model_path.parent.mkdir(parents=True, exist_ok=True)
     feature_cols = list(GRU_MODEL_INPUT_COLUMNS)
 
     # DES-1 setup DeviceType and thread limits for training
@@ -78,6 +80,7 @@ def train_gru_model(
     # The targets must be integer class indices 0, 1, or 2; the GRU dataset maps labels -1, 0, and 1 to those indices. The optimizer uses this loss to update the model’s weights.
     criterion = nn.CrossEntropyLoss()
 
+    # DES-1 create WalkForwardPlan and prepare Data for selector training and validation stage
     plan = WalkForwardPlanCache.plan
     ticker_cache = preload_gru_ticker_cache(
         direction,
@@ -98,19 +101,21 @@ def train_gru_model(
             ),
         },
     )
-    selector_train = selector_partitions["fit"]
-    selector_validation = selector_partitions["validation"]
-    if not selector_train or not selector_validation:
-        raise RuntimeError("No valid GRU fit and selection datasets were prepared.")
+    selector_train_partition = selector_partitions["fit"]
+    selector_validation_partition = selector_partitions["validation"]
 
     # Reuse worker pools across epochs and shuffle fit samples globally by ticker.
-    train_loader = make_gru_loader(selector_train, batch_size, True, device)
-    validation_loader = make_gru_loader(
-        selector_validation,
+    selector_train_data = make_gru_loader(
+        selector_train_partition, batch_size, True, device
+    )
+    selector_validation_data = make_gru_loader(
+        selector_validation_partition,
         batch_size,
         False,
         device,
     )
+
+    # DES-1 Selector & validation
     for epoch in range(epochs):
         logger.info("--- Starting Epoch %d/%d ---", epoch + 1, epochs)
         train_loss_sum = 0.0
@@ -119,7 +124,7 @@ def train_gru_model(
 
         model.train()
         epoch_started = perf_counter()
-        for batch_index, (batch_X, batch_y) in enumerate(train_loader, start=1):
+        for batch_index, (batch_X, batch_y) in enumerate(selector_train_data, start=1):
             batch_X = batch_X.to(device, non_blocking=True)
             batch_y = batch_y.to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
@@ -157,7 +162,7 @@ def train_gru_model(
         # Validation rows select the epoch count; they are not used to score PPO.
         val_loss, val_correct, val_samples = evaluate_dataset(
             model,
-            validation_loader,
+            selector_validation_data,
             criterion,
             device,
         )
@@ -227,10 +232,10 @@ def train_gru_model(
 
     # The selection model and its partitions are no longer needed after best_epoch is chosen.
     del (
-        train_loader,
-        validation_loader,
-        selector_train,
-        selector_validation,
+        selector_train_data,
+        selector_validation_data,
+        selector_train_partition,
+        selector_validation_partition,
         selector_partitions,
         model,
         optimizer,
@@ -300,8 +305,7 @@ def train_gru_model(
         seed=42 + len(plan.oos_folds) + 1,
     )
     # Write through the shared artifact contract so inference loads this trainer's checkpoint.
-    model_path, _ = model_artifact_paths(direction, "gru")
-    model_path.parent.mkdir(parents=True, exist_ok=True)
+
     atomic_torch_save(
         {
             "trading_schema_version": SCHEMA_VERSION,

@@ -12,7 +12,7 @@ from trade_ai.config.trading_config import (
     model_artifact_paths,
 )
 from trade_ai.logger import logger
-from trade_ai.model.stock_metadata import METADATA_FEATURE_COLUMNS, STOCK_METADATA
+from trade_ai.model.stock_metadata import METADATA_FEATURE_COLUMNS
 from trade_ai.model.training.training_types import WalkForwardPlan_t
 from trade_ai.model.training.trainingDataUtility.walkForwardPlanClass import (
     WalkForwardPlanCache,
@@ -21,30 +21,14 @@ from trade_ai.model.training.trainingDataUtility.walkForwardPlanClass import (
 from ...features import FEATURE_SCHEMA_VERSION, LGB_MODEL_INPUT_COLUMNS
 from ..labeling import LABEL_SCHEMA_VERSION
 from ..rl.oos_data import sha256_file, write_oos_predictions
-from ..util import (
-    atomic_write_json,
-    build_market_metadata,
-    date_partition_row_bounds,
+from ..util import atomic_write_json
+from .helper import (
+    LightGBMPartition,
+    LightGBMTickerCacheMap,
+    collect_lgb_partitions_from_cache,
+    make_lgb_loader,
+    preload_lgb_ticker_cache,
 )
-from .helper import LightGBMTickerCacheMap, preload_lgb_ticker_cache
-
-
-@dataclass
-class LightGBMPartition:
-    """One global, direction-specific partition assembled across tickers."""
-
-    features: pd.DataFrame
-    targets: pd.Series
-    metadata: pd.DataFrame
-
-
-@dataclass
-class PreparedLightGBMData:
-    """Selector data and shared date boundaries for one directional model."""
-
-    plan: WalkForwardPlan_t
-    selection_train: LightGBMPartition
-    selection_validation: LightGBMPartition
 
 
 @dataclass(frozen=True)
@@ -73,138 +57,19 @@ class LGB_TrainingClass:
         # Keep one direction on the instance so every lifecycle stage uses the same contract.
         self.direction: Direction = direction
 
-    def _collect_partitions(
-        self,
-        ticker_cache: LightGBMTickerCacheMap,
-        plan: WalkForwardPlan_t,
-        requests: dict[
-            str,
-            tuple[pd.Timestamp | None, pd.Timestamp | None, bool, bool],
-        ],
-    ) -> dict[str, LightGBMPartition]:
-        """Collect named date ranges in one pass over the configured ticker universe.
-
-        Each request is `(start_date, end_date, purge_before_end, keep_metadata)`.
-        All date boundaries are shared across tickers; rows are never sampled at
-        random. Missing or too-short ticker histories are skipped for that range.
-        """
-        feature_cols = list(LGB_MODEL_INPUT_COLUMNS)
-        features_by_name: dict[str, list[pd.DataFrame]] = {
-            name: [] for name in requests
-        }
-        targets_by_name: dict[str, list[pd.Series]] = {name: [] for name in requests}
-        metadata_by_name: dict[str, list[pd.DataFrame]] = {
-            name: [] for name in requests
-        }
-        tickers_by_name: dict[str, set[str]] = {name: set() for name in requests}
-
-        for ticker in STOCK_METADATA:
-            logger.info(
-                "Processing %s feature pipeline for %s...", self.direction, ticker
-            )
-            cached_ticker = ticker_cache.get(ticker)
-            if cached_ticker is None:
-                continue
-            feature_frame = cached_ticker.frame
-            timestamps = pd.to_datetime(feature_frame["timestamp"])
-            row_indices = np.arange(len(feature_frame))
-            labeled_mask = feature_frame["target"].notna().to_numpy()
-            for name, (
-                start_date,
-                end_date,
-                purge_before_end,
-                keep_metadata,
-            ) in requests.items():
-                start_row, end_row = date_partition_row_bounds(
-                    timestamps,
-                    start_date,
-                    end_date,
-                    purge_before_end,
-                )
-                mask = (
-                    labeled_mask & (row_indices >= start_row) & (row_indices < end_row)
-                )
-                selected = feature_frame.loc[mask]
-                if selected.empty:
-                    continue
-                tickers_by_name[name].add(ticker)
-                features_by_name[name].append(selected[feature_cols])
-                targets_by_name[name].append(selected["target"].astype(int) + 1)
-                if keep_metadata:
-                    metadata_by_name[name].append(
-                        build_market_metadata(selected, ticker)
-                    )
-
-        result: dict[str, LightGBMPartition] = {}
-        for name in requests:
-            if not features_by_name[name]:
-                raise RuntimeError(
-                    f"No LightGBM rows were available for partition {name!r}"
-                )
-            features = pd.concat(features_by_name[name], ignore_index=True)
-            targets = pd.concat(targets_by_name[name], ignore_index=True)
-            metadata = (
-                pd.concat(metadata_by_name[name], ignore_index=True)
-                if metadata_by_name[name]
-                else pd.DataFrame()
-            )
-            if len(features) != len(targets):
-                raise RuntimeError(
-                    f"LightGBM {name} features and targets are misaligned"
-                )
-            if requests[name][3] and len(features) != len(metadata):
-                raise RuntimeError(f"LightGBM {name} metadata is misaligned")
-            result[name] = LightGBMPartition(features, targets, metadata)
-            logger.info(
-                "%s %s partition: rows=%d tickers=%d dates=%d",
-                self.direction,
-                name,
-                len(features),
-                len(tickers_by_name[name]),
-                (
-                    int(pd.to_datetime(metadata["timestamp"]).dt.normalize().nunique())
-                    if not metadata.empty
-                    else 0
-                ),
-            )
-        return result
-
-    def prepare_training_data(
-        self,
-        plan: WalkForwardPlan_t,
-        ticker_cache: LightGBMTickerCacheMap,
-    ) -> PreparedLightGBMData:
-        """Prepare chronological fit/selection slices for one directional model."""
-        partitions = self._collect_partitions(
-            ticker_cache,
-            plan,
-            {
-                "selection_train": (None, plan.validation_start, True, False),
-                "selection_validation": (
-                    plan.validation_start,
-                    plan.oos_start,
-                    True,
-                    False,
-                ),
-            },
-        )
-        return PreparedLightGBMData(
-            plan,
-            partitions["selection_train"],
-            partitions["selection_validation"],
-        )
-
     def _select_training_iterations(
         self,
-        prepared: PreparedLightGBMData,
+        selector_train_partition: LightGBMPartition,
+        selector_validation_partition: LightGBMPartition,
+        selector_train_data: lgb.Dataset,
+        selector_validation_data: lgb.Dataset,
         params: dict[str, object],
-        categorical_features: list[str],
     ) -> LightGBMSelectionResult | None:
         """Fit the validation selector and return only metrics needed downstream."""
-        X_train = prepared.selection_train.features
-        y_train = prepared.selection_train.targets
-        X_val = prepared.selection_validation.features
-        y_val = prepared.selection_validation.targets
+        X_train = selector_train_partition.features
+        y_train = selector_train_partition.targets
+        X_val = selector_validation_partition.features
+        y_val = selector_validation_partition.targets
 
         # Report class totals in the original trade-outcome labels for both splits.
         def class_counts(targets: pd.Series) -> dict[int, int]:
@@ -225,26 +90,13 @@ class LGB_TrainingClass:
             class_counts(y_val),
         )
 
-        # Keep metadata categorical and supply validation data for early stopping.
-        train_data = lgb.Dataset(
-            X_train,
-            label=y_train,
-            categorical_feature=categorical_features,
-        )
-        val_data = lgb.Dataset(
-            X_val,
-            label=y_val,
-            reference=train_data,
-            categorical_feature=categorical_features,
-        )
-
         # Pick the boosting count from the middle chronological validation period.
         logger.info("Training LightGBM model across %d estimators...", 500)
         selection_model = lgb.train(
             params,
-            train_data,
+            selector_train_data,
             num_boost_round=500,
-            valid_sets=[train_data, val_data],
+            valid_sets=[selector_train_data, selector_validation_data],
             valid_names=["train", "validation"],
             callbacks=[
                 lgb.early_stopping(stopping_rounds=50),
@@ -330,9 +182,9 @@ class LGB_TrainingClass:
     ) -> WalkForwardFoldResult:
         """Fit one expanding-window model and return only its OOS output."""
         # Build the fold's fit and OOS data from the shared chronological boundaries.
-        fold_parts = self._collect_partitions(
+        fold_parts = collect_lgb_partitions_from_cache(
             ticker_cache,
-            plan,
+            self.direction,
             {
                 "fit": (None, fold_start, True, False),
                 "oos": (fold_start, fold_end, False, True),
@@ -342,13 +194,10 @@ class LGB_TrainingClass:
         fold_oos = fold_parts["oos"]
 
         # Fit a fresh model only on rows strictly before this fold's OOS window.
+        fold_train_data = make_lgb_loader(fold_train, categorical_features)
         fold_model = lgb.train(
             params,
-            lgb.Dataset(
-                fold_train.features,
-                label=fold_train.targets,
-                categorical_feature=categorical_features,
-            ),
+            fold_train_data,
             num_boost_round=selected_iterations,
         )
 
@@ -383,14 +232,37 @@ class LGB_TrainingClass:
 
         logger.info("Initializing %s LightGBM training pipeline.", direction)
 
-        # Build the shared date plan before preparing direction-specific ticker data.
+        # DES-1 create WalkForwardPlan and prepare Data for selector training and validation stage
         plan = WalkForwardPlanCache.plan
         ticker_cache = preload_lgb_ticker_cache(direction)
-        # Build selector partitions from the prepared data shared by every later stage.
-        prepared = self.prepare_training_data(plan, ticker_cache)
+        selector_partitions = collect_lgb_partitions_from_cache(
+            ticker_cache,
+            direction,
+            {
+                "fit": (None, plan.validation_start, True, False),
+                "validation": (
+                    plan.validation_start,
+                    plan.oos_start,
+                    True,
+                    False,
+                ),
+            },
+        )
+        selector_train_partition = selector_partitions["fit"]
+        selector_validation_partition = selector_partitions["validation"]
 
         # Preserve LightGBM's native categorical handling for market metadata.
         categorical_features: list[str] = list(METADATA_FEATURE_COLUMNS)
+        # Build LightGBM's fit and validation dataset inputs before selector training.
+        selector_train_data = make_lgb_loader(
+            selector_train_partition,
+            categorical_features,
+        )
+        selector_validation_data = make_lgb_loader(
+            selector_validation_partition,
+            categorical_features,
+            reference=selector_train_data,
+        )
         params = {
             "objective": "multiclass",
             "num_class": 3,
@@ -404,17 +276,20 @@ class LGB_TrainingClass:
             "verbose": -1,
         }
 
+        # DES-1 Selector & validation
         # Stop when the isolated selector fails its validation baseline gate.
         selection = self._select_training_iterations(
-            prepared,
+            selector_train_partition,
+            selector_validation_partition,
+            selector_train_data,
+            selector_validation_data,
             params,
-            categorical_features,
         )
         if selection is None:
             return False
         selected_iterations = selection.selected_iterations
         # Drop selector partitions before fold collection allocates its own large frames.
-        del prepared
+        del selector_train_partition, selector_validation_partition
 
         # Generate frozen, expanding-fold predictions for downstream PPO training.
         fold_metadata_parts: list[pd.DataFrame] = []
@@ -435,9 +310,9 @@ class LGB_TrainingClass:
             fold_probability_parts.append(fold_result.probabilities)
 
         # Refit with the selected iteration count, leaving the newest dates untouched.
-        final_parts = self._collect_partitions(
+        final_parts = collect_lgb_partitions_from_cache(
             ticker_cache,
-            plan,
+            direction,
             {
                 "final_fit": (None, plan.final_holdout_start, True, False),
                 "final_holdout": (plan.final_holdout_start, None, False, True),
@@ -445,13 +320,10 @@ class LGB_TrainingClass:
         )
         final_train = final_parts["final_fit"]
         final_holdout = final_parts["final_holdout"]
+        final_train_data = make_lgb_loader(final_train, categorical_features)
         model = lgb.train(
             params,
-            lgb.Dataset(
-                final_train.features,
-                label=final_train.targets,
-                categorical_feature=categorical_features,
-            ),
+            final_train_data,
             num_boost_round=selected_iterations,
         )
 

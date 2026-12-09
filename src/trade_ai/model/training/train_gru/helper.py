@@ -56,6 +56,7 @@ def amp_dtype_for_device(device: torch.device) -> torch.dtype | None:
 
 import os
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import perf_counter
@@ -282,6 +283,7 @@ def collect_gru_partitions_from_cache(
 ) -> dict[str, GRUDatasetPartition]:
     """Build date partitions from cached ticker data without recalculating features."""
     partitions: dict[str, GRUDatasetPartition] = {name: {} for name in requests}
+    dates_by_name: dict[str, set[date]] = {name: set() for name in requests}
     for ticker, cached in ticker_cache.items():
         # Reapply the exact row bounds and fit purge used by the original collector.
         row_indices = np.arange(len(cached.targets))
@@ -313,9 +315,11 @@ def collect_gru_partitions_from_cache(
             )
             if not len(dataset):
                 continue
+            # Count dates from the sequence endpoint rows represented in this partition.
+            target_indices = dataset.window_starts + sequence_length - 1
+            dates_by_name[name].update(cached.session_dates[target_indices])
             metadata = pd.DataFrame()
             if include_metadata:
-                target_indices = dataset.window_starts + sequence_length - 1
                 metadata = build_market_metadata(
                     cached.metadata_frame,
                     ticker,
@@ -324,12 +328,18 @@ def collect_gru_partitions_from_cache(
             partitions[name][ticker] = (dataset, metadata)
 
     for name, partition in partitions.items():
+        if not partition:
+            raise RuntimeError(
+                f"No valid {direction} GRU sequences were available "
+                f"for partition {name!r}"
+            )
         logger.info(
-            "%s GRU partition %s: sequences=%d tickers=%d",
+            "%s GRU partition %s: sequences=%d tickers=%d dates=%d",
             direction,
             name,
             sum(len(dataset) for dataset, _ in partition.values()),
             len(partition),
+            len(dates_by_name[name]),
         )
     return partitions
 
