@@ -43,6 +43,9 @@ artifact sequence; these notes describe this trainer's implementation.
 - [`trainingStages/selection.py`](trainingStages/selection.py) creates the
   disposable selector model, owns the epoch loop and per-epoch validation, and
   returns the best-epoch result used by later stages.
+- [`trainingStages/walk_forward_folds.py`](trainingStages/walk_forward_folds.py)
+  builds each fold's partitions, trains its fresh model, and combines the OOS
+  prediction outputs for downstream PPO training.
 - [`helper.py`](helper.py) owns cache and partition preparation, loader
   construction, fixed-epoch fitting/evaluation helpers, checkpoint saving, and
   runtime precision selection. It enables bfloat16 autocast when the selected CPU or

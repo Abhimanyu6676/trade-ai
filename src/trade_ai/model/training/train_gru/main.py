@@ -2,8 +2,6 @@ import argparse
 import os
 from typing import cast
 
-import numpy as np
-import pandas as pd
 import torch
 
 from trade_ai.config.trading_config import (
@@ -35,6 +33,7 @@ from .helper import (
     preload_gru_ticker_cache,
 )
 from .trainingStages.selection import select_n_validate
+from .trainingStages.walk_forward_folds import run_walk_forward_folds
 
 
 def train_gru_model(
@@ -63,13 +62,17 @@ def train_gru_model(
         "Initializing %s GRU training pipeline on device: %s", direction, device
     )
 
-    # DES-1 create WalkForwardPlan and prepare Data for selector training and validation stage
+    # DES-1 create WalkForwardPlan and ticker cache
+
     plan = WalkForwardPlanCache.plan
     ticker_cache = preload_gru_ticker_cache(
         direction,
         feature_cols,
         sequence_length,
     )
+
+    # DES-1 prepare Data for selector training and validation stage
+
     selector_partitions = collect_gru_partitions_from_cache(
         ticker_cache,
         direction,
@@ -122,50 +125,17 @@ def train_gru_model(
     # DES-1 walk-forward OOS folds stage
 
     # Generate frozen, expanding-fold predictions for downstream PPO training.
-    oos_metadata_parts: list[pd.DataFrame] = []
-    oos_probability_parts: list[np.ndarray] = []
-    for fold_index, (fold_start, fold_end) in enumerate(plan.oos_folds, start=1):
-        fold_partitions = collect_gru_partitions_from_cache(
-            ticker_cache,
-            direction,
-            sequence_length,
-            {
-                "fit": (None, fold_start, True, False),
-                "oos": (fold_start, fold_end, False, True),
-            },
-        )
-        fold_model = fit_gru_fixed_epochs(
-            fold_partitions["fit"],
-            len(feature_cols),
-            best_epoch,
-            batch_size,
-            learning_rate,
-            device,
-            seed=42 + fold_index,
-        )
-        fold_metadata, fold_probabilities = predict_gru_partition(
-            fold_model,
-            fold_partitions["oos"],
-            batch_size,
-            device,
-        )
-        fold_metadata["fold_id"] = f"fold_{fold_index}"
-        fold_metadata["model_training_cutoff"] = fold_start.date().isoformat()
-        oos_metadata_parts.append(fold_metadata)
-        oos_probability_parts.append(fold_probabilities)
-        logger.info(
-            "%s GRU walk-forward fold %d/%d: fit tickers=%d OOS rows=%d "
-            "OOS dates=%s..%s",
-            direction,
-            fold_index,
-            len(plan.oos_folds),
-            len(fold_partitions["fit"]),
-            len(fold_metadata),
-            fold_start.date(),
-            (fold_end - pd.Timedelta(days=1)).date(),
-        )
-        # Fold datasets and their model can be reclaimed before constructing the next fold.
-        del fold_partitions, fold_model, fold_metadata, fold_probabilities
+    oos_predictions = run_walk_forward_folds(
+        ticker_cache,
+        direction,
+        plan,
+        len(feature_cols),
+        best_epoch,
+        batch_size,
+        learning_rate,
+        device,
+        sequence_length,
+    )
 
     final_partitions = collect_gru_partitions_from_cache(
         ticker_cache,
@@ -219,8 +189,8 @@ def train_gru_model(
     oos_path = write_oos_predictions(
         direction,
         "gru",
-        pd.concat(oos_metadata_parts, ignore_index=True),
-        np.concatenate(oos_probability_parts, axis=0),
+        oos_predictions.metadata,
+        oos_predictions.probabilities,
         partition="oos",
     )
     final_path = write_oos_predictions(

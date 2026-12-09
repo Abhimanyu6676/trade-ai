@@ -1,10 +1,8 @@
 import os
-from dataclasses import dataclass
 from tempfile import NamedTemporaryFile
 
 import lightgbm as lgb
 import numpy as np
-import pandas as pd
 
 from trade_ai.config.trading_config import (
     SCHEMA_VERSION,
@@ -13,7 +11,6 @@ from trade_ai.config.trading_config import (
 )
 from trade_ai.logger import logger
 from trade_ai.model.stock_metadata import METADATA_FEATURE_COLUMNS
-from trade_ai.model.training.training_types import WalkForwardPlan_t
 from trade_ai.model.training.trainingDataUtility.walkForwardPlanClass import (
     WalkForwardPlanCache,
 )
@@ -23,20 +20,12 @@ from ..labeling import LABEL_SCHEMA_VERSION
 from ..rl.oos_data import sha256_file, write_oos_predictions
 from ..util import atomic_write_json
 from .helper import (
-    LightGBMTickerCacheMap,
     collect_lgb_partitions_from_cache,
     make_lgb_loader,
     preload_lgb_ticker_cache,
 )
 from .trainingStages.selection import select_n_validate
-
-
-@dataclass(frozen=True)
-class WalkForwardFoldResult:
-    """Hold the compact outputs needed after one OOS fold finishes."""
-
-    metadata: pd.DataFrame
-    probabilities: np.ndarray
+from .trainingStages.walk_forward_folds import run_walk_forward_folds
 
 
 class LGB_TrainingClass:
@@ -46,58 +35,6 @@ class LGB_TrainingClass:
         """Bind the direction used for labels, artifacts, and OOS predictions."""
         # Keep one direction on the instance so every lifecycle stage uses the same contract.
         self.direction: Direction = direction
-
-    def _train_walk_forward_fold(
-        self,
-        ticker_cache: LightGBMTickerCacheMap,
-        plan: WalkForwardPlan_t,
-        fold_index: int,
-        fold_start: pd.Timestamp,
-        fold_end: pd.Timestamp,
-        selected_iterations: int,
-        params: dict[str, object],
-        categorical_features: list[str],
-    ) -> WalkForwardFoldResult:
-        """Fit one expanding-window model and return only its OOS output."""
-        # Build the fold's fit and OOS data from the shared chronological boundaries.
-        fold_parts = collect_lgb_partitions_from_cache(
-            ticker_cache,
-            self.direction,
-            {
-                "fit": (None, fold_start, True, False),
-                "oos": (fold_start, fold_end, False, True),
-            },
-        )
-        fold_train = fold_parts["fit"]
-        fold_oos = fold_parts["oos"]
-
-        # Fit a fresh model only on rows strictly before this fold's OOS window.
-        fold_train_data = make_lgb_loader(fold_train, categorical_features)
-        fold_model = lgb.train(
-            params,
-            fold_train_data,
-            num_boost_round=selected_iterations,
-        )
-
-        # Keep only the provenance and probabilities consumed by the PPO stage.
-        fold_metadata = fold_oos.metadata.copy()
-        fold_metadata["fold_id"] = f"fold_{fold_index}"
-        fold_metadata["model_training_cutoff"] = fold_start.date().isoformat()
-        fold_probabilities = np.asarray(
-            fold_model.predict(fold_oos.features), dtype=np.float64
-        )
-        logger.info(
-            "%s LightGBM walk-forward fold %d/%d: fit rows=%d OOS rows=%d "
-            "OOS dates=%s..%s",
-            self.direction,
-            fold_index,
-            len(plan.oos_folds),
-            len(fold_train.features),
-            len(fold_oos.features),
-            fold_start.date(),
-            (fold_end - pd.Timedelta(days=1)).date(),
-        )
-        return WalkForwardFoldResult(fold_metadata, fold_probabilities)
 
     def train(self) -> bool:
         """Train, validate, and save this direction's LightGBM model."""
@@ -110,9 +47,13 @@ class LGB_TrainingClass:
 
         logger.info("Initializing %s LightGBM training pipeline.", direction)
 
-        # DES-1 create WalkForwardPlan and prepare Data for selector training and validation stage
+        # DES-1 create WalkForwardPlan
+
         plan = WalkForwardPlanCache.plan
         ticker_cache = preload_lgb_ticker_cache(direction)
+
+        # DES-1 prepare Data for selector training and validation stage
+
         selector_partitions = collect_lgb_partitions_from_cache(
             ticker_cache,
             direction,
@@ -178,22 +119,14 @@ class LGB_TrainingClass:
         # DES-1 walk-forward OOS folds stage
 
         # Generate frozen, expanding-fold predictions for downstream PPO training.
-        oos_metadata_parts: list[pd.DataFrame] = []
-        oos_probability_parts: list[np.ndarray] = []
-        for fold_index, (fold_start, fold_end) in enumerate(plan.oos_folds, start=1):
-            # Keep fold-local datasets and the fitted Booster inside the helper scope.
-            fold_result = self._train_walk_forward_fold(
-                ticker_cache,
-                plan,
-                fold_index,
-                fold_start,
-                fold_end,
-                selected_iterations,
-                params,
-                categorical_features,
-            )
-            oos_metadata_parts.append(fold_result.metadata)
-            oos_probability_parts.append(fold_result.probabilities)
+        oos_predictions = run_walk_forward_folds(
+            ticker_cache,
+            direction,
+            plan,
+            selected_iterations,
+            params,
+            categorical_features,
+        )
 
         # Refit with the selected iteration count, leaving the newest dates untouched.
         final_parts = collect_lgb_partitions_from_cache(
@@ -271,8 +204,8 @@ class LGB_TrainingClass:
         write_oos_predictions(
             direction,
             "lgb",
-            pd.concat(oos_metadata_parts, ignore_index=True),
-            np.concatenate(oos_probability_parts, axis=0),
+            oos_predictions.metadata,
+            oos_predictions.probabilities,
             partition="oos",
         )
         write_oos_predictions(
