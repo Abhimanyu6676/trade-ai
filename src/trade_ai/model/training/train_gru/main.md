@@ -42,7 +42,9 @@ artifact sequence; these notes describe this trainer's implementation.
   split fractions and fold count.
 - [`trainingStages/selection.py`](trainingStages/selection.py) creates the
   disposable selector model, owns the epoch loop and per-epoch validation, and
-  returns the best-epoch result used by later stages.
+  returns the best epoch plus train, validation, and class-prior validation
+  losses using the same metric names as LightGBM. GRU reports the class-prior
+  metric without using it as a selection gate.
 - [`trainingStages/walk_forward_folds.py`](trainingStages/walk_forward_folds.py)
   builds each fold's partitions, trains its fresh model, and combines the OOS
   prediction outputs for downstream PPO training.

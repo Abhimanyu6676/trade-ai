@@ -105,13 +105,15 @@ def train_gru_model(
     selection = select_n_validate(
         len(feature_cols),
         learning_rate,
+        selector_train_partition,
+        selector_validation_partition,
         selector_train_data,
         selector_validation_data,
         epochs,
         device,
     )
     best_epoch = selection.best_epoch
-    best_validation_loss = selection.best_validation_loss
+    best_validation_loss = selection.validation_multi_logloss
 
     # Selector loaders and partitions are no longer needed after best_epoch is chosen.
     del (
