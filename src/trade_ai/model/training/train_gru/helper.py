@@ -60,7 +60,7 @@ from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import perf_counter
-from typing import cast
+from typing import Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -352,6 +352,7 @@ def fit_gru_fixed_epochs(
     learning_rate: float,
     device: torch.device,
     seed: int,
+    stage: Literal["OOS", "final-fit"] = "final-fit",
 ) -> GRUTradingBrain:
     """Fit a fresh GRU for a fixed epoch count on all available train tickers."""
     torch.manual_seed(seed)
@@ -363,40 +364,107 @@ def fit_gru_fixed_epochs(
     loader = make_gru_loader(train_partition, batch_size, True, device)
     for epoch in range(epochs):
         # Shuffle windows from all tickers together in the active large-batch path.
-        model.train()
-        epoch_started = perf_counter()
-        total_loss = 0.0
-        total_samples = 0
-        for batch_index, (batch_X, batch_y) in enumerate(loader, start=1):
-            batch_X = batch_X.to(device, non_blocking=True)
-            batch_y = batch_y.to(device, non_blocking=True)
-            optimizer.zero_grad(set_to_none=True)
-            _, loss = forward_and_loss(model, batch_X, batch_y, criterion, device)
-            loss.backward()
-            optimizer.step()
-            total_loss += loss.item() * len(batch_y)
-            total_samples += len(batch_y)
-            # Emit periodic progress so a long fold refit remains observable.
-            if batch_index % 25 == 0:
+        process_epoch_batch(
+            loader,
+            device,
+            optimizer,
+            model,
+            criterion,
+            epoch,
+            epochs,
+            stage,
+        )
+    model.eval()
+    return model
+
+
+@dataclass
+class processEpochBatchReturn_t:
+    """Hold sample-weighted metrics produced by one complete training epoch."""
+
+    total_loss: float
+    train_correct: int | None
+    total_samples: int
+
+
+def process_epoch_batch(
+    train_partition: DataLoader,
+    device: torch.device,
+    optimizer: optim.Adam,
+    model: GRUTradingBrain,
+    criterion: nn.CrossEntropyLoss,
+    epoch_index: int,
+    total_epochs: int,
+    stage: Literal["selector", "OOS", "final-fit"],
+) -> processEpochBatchReturn_t:
+    """Train one complete loader epoch and return its accumulated metrics."""
+    total_loss = 0.0
+    total_correct = 0
+    total_samples = 0
+
+    model.train()
+    epoch_started = perf_counter()
+    for batch_index, (batch_X, batch_y) in enumerate(train_partition, start=1):
+        batch_X = batch_X.to(device, non_blocking=True)
+        batch_y = batch_y.to(device, non_blocking=True)
+        optimizer.zero_grad(set_to_none=True)
+        logits, loss = forward_and_loss(model, batch_X, batch_y, criterion, device)
+        loss.backward()
+        optimizer.step()
+        total_loss += loss.item() * len(batch_y)
+        if stage == "selector":
+            total_correct += int((logits.argmax(dim=1) == batch_y).sum().item())
+        total_samples += len(batch_y)
+        # Emit periodic progress so a long fold refit remains observable.
+        if batch_index % 25 == 0:
+            if stage == "selector":
+                # Long epochs report periodic progress even with global batching.
                 logger.info(
-                    "GRU refit epoch %d/%d: batches=%d sequences=%d elapsed=%.1fs",
-                    epoch + 1,
-                    epochs,
+                    "Epoch %d/%d train progress: batches=%d sequences=%d elapsed=%.1fs",
+                    epoch_index + 1,
+                    total_epochs,
                     batch_index,
                     total_samples,
                     perf_counter() - epoch_started,
                 )
-        if not total_samples:
-            raise RuntimeError("GRU refit has no labeled training sequences")
+            else:
+                # Emit periodic progress so a long fold refit remains observable.
+                logger.info(
+                    "GRU refit epoch %d/%d: batches=%d sequences=%d elapsed=%.1fs",
+                    epoch_index + 1,
+                    total_epochs,
+                    batch_index,
+                    total_samples,
+                    perf_counter() - epoch_started,
+                )
+    if total_samples == 0:
+        # Keep the selector and refit failure messages specific to their stage.
+        if stage == "selector":
+            raise RuntimeError(
+                f"No valid GRU training sequences in epoch {epoch_index + 1}."
+            )
+        raise RuntimeError("GRU refit has no labeled training sequences")
+    # Keep the selector's training accuracy log while fixed-epoch refits report loss only.
+    if stage == "selector":
+        logger.info(
+            "Epoch %d/%d train: loss=%.4f accuracy=%.3f sequences=%d",
+            epoch_index + 1,
+            total_epochs,
+            total_loss / total_samples,
+            total_correct / total_samples,
+            total_samples,
+        )
+    else:
         logger.info(
             "Fixed-epoch GRU refit epoch %d/%d: loss=%.4f sequences=%d",
-            epoch + 1,
-            epochs,
+            epoch_index + 1,
+            total_epochs,
             total_loss / total_samples,
             total_samples,
         )
-    model.eval()
-    return model
+    return processEpochBatchReturn_t(
+        total_loss, total_correct if stage == "selector" else None, total_samples
+    )
 
 
 def predict_gru_partition(

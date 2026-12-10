@@ -156,6 +156,7 @@ def train_gru_model(
         learning_rate,
         device,
         seed=42 + len(plan.oos_folds) + 1,
+        stage="final-fit",
     )
     # Write through the shared artifact contract so inference loads this trainer's checkpoint.
 

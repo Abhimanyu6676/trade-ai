@@ -1,7 +1,6 @@
 """GRU epoch-selection and validation stage."""
 
 from dataclasses import dataclass
-from time import perf_counter
 
 import numpy as np
 import torch
@@ -17,7 +16,7 @@ from trade_ai.model.training.train_gru.gru_training_config import (
 from trade_ai.model.training.train_gru.helper import (
     GRUDatasetPartition,
     evaluate_dataset,
-    forward_and_loss,
+    process_epoch_batch,
 )
 
 
@@ -107,46 +106,21 @@ def select_n_validate(
     # Keep GRU's selector training and validation loop together as one stage.
     for epoch in range(epochs):
         logger.info("--- Starting Epoch %d/%d ---", epoch + 1, epochs)
-        train_loss_sum = 0.0
-        train_correct = 0
-        train_samples = 0
-
-        model.train()
-        epoch_started = perf_counter()
-        for batch_index, (batch_X, batch_y) in enumerate(selector_train_data, start=1):
-            batch_X = batch_X.to(device, non_blocking=True)
-            batch_y = batch_y.to(device, non_blocking=True)
-            optimizer.zero_grad(set_to_none=True)
-            logits, loss = forward_and_loss(model, batch_X, batch_y, criterion, device)
-            loss.backward()
-            optimizer.step()
-            actual_batch_size = len(batch_y)
-            train_loss_sum += loss.item() * actual_batch_size
-            train_correct += int((logits.argmax(dim=1) == batch_y).sum().item())
-            train_samples += actual_batch_size
-            # Long epochs report periodic progress even with global batching.
-            if batch_index % 25 == 0:
-                logger.info(
-                    "Epoch %d/%d train progress: batches=%d sequences=%d elapsed=%.1fs",
-                    epoch + 1,
-                    epochs,
-                    batch_index,
-                    train_samples,
-                    perf_counter() - epoch_started,
-                )
-
-        if train_samples:
-            logger.info(
-                "Epoch %d/%d train: loss=%.4f accuracy=%.3f sequences=%d",
-                epoch + 1,
-                epochs,
-                train_loss_sum / train_samples,
-                train_correct / train_samples,
-                train_samples,
-            )
-
-        if train_samples == 0:
-            raise RuntimeError(f"No valid GRU training sequences in epoch {epoch + 1}.")
+        train_metrics = process_epoch_batch(
+            selector_train_data,
+            device,
+            optimizer,
+            model,
+            criterion,
+            epoch,
+            epochs,
+            stage="selector",
+        )
+        train_loss_sum = train_metrics.total_loss
+        train_samples = train_metrics.total_samples
+        if train_metrics.train_correct is None:
+            raise RuntimeError("GRU selector epoch did not calculate training accuracy.")
+        train_correct = train_metrics.train_correct
 
         # Validation rows select the epoch count; they are not used to score PPO.
         val_loss, val_correct, val_samples = evaluate_dataset(

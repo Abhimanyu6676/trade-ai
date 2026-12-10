@@ -49,11 +49,12 @@ artifact sequence; these notes describe this trainer's implementation.
   builds each fold's partitions, trains its fresh model, and combines the OOS
   prediction outputs for downstream PPO training.
 - [`helper.py`](helper.py) owns cache and partition preparation, loader
-  construction, fixed-epoch fitting/evaluation helpers, checkpoint saving, and
-  runtime precision selection. It enables bfloat16 autocast when the selected CPU or
-  CUDA device reports support; otherwise model operations use float32. Model
-  parameters and optimizer state remain float32, while autocast chooses the
-  operations run in bfloat16.
+  construction, shared per-epoch batch processing, fixed-epoch fitting,
+  evaluation helpers, checkpoint saving, and runtime precision selection. It
+  enables bfloat16 autocast when the selected CPU or CUDA device reports
+  support; otherwise model operations use float32. Model parameters and
+  optimizer state remain float32, while autocast chooses the operations run in
+  bfloat16.
 - CUDA autocast can change training and validation numerics, epoch selection,
   and predictions relative to float32. **TODO:** on a CUDA device, compare
   validation loss/accuracy and final predictions against a float32 run before

@@ -60,6 +60,7 @@ def run_walk_forward_folds(
             learning_rate,
             device,
             seed=42 + fold_index,
+            stage="OOS",
         )
         fold_metadata, fold_probabilities = predict_gru_partition(
             fold_model,
