@@ -63,6 +63,22 @@ def _class_prior_validation_multi_logloss(
     )
 
 
+def _format_per_label_accuracy(class_confusion: np.ndarray) -> str:
+    """Format validation recall and support for each original outcome label."""
+    label_names = ((0, "stop-loss"), (1, "timeout"), (2, "target"))
+    label_metrics: list[str] = []
+
+    # Compute each label's accuracy among samples whose true label is that class.
+    for encoded_label, label_name in label_names:
+        class_row = class_confusion[encoded_label]
+        support = int(class_row.sum())
+        correct = int(class_row[encoded_label])
+        accuracy = f"{correct / support:.3f}" if support else "n/a"
+        label_metrics.append(f"{label_name}={accuracy} ({correct}/{support})")
+
+    return ", ".join(label_metrics)
+
+
 def select_n_validate(
     input_dim: int,
     learning_rate: float,
@@ -122,7 +138,7 @@ def select_n_validate(
         train_correct = train_metrics.train_correct
 
         # Validation rows select the epoch count; they are not used to score PPO.
-        val_loss, val_correct, val_samples = evaluate_dataset(
+        val_loss, val_correct, val_samples, val_class_confusion = evaluate_dataset(
             model,
             selector_validation_data,
             criterion,
@@ -140,6 +156,14 @@ def select_n_validate(
 
         if val_samples == 0:
             raise RuntimeError("No valid GRU validation sequences were available.")
+
+        # Report class-wise validation accuracy with its correct and total counts.
+        logger.info(
+            "Epoch %d/%d validation per-label accuracy: %s",
+            epoch + 1,
+            epochs,
+            _format_per_label_accuracy(val_class_confusion),
+        )
 
         train_loss = train_loss_sum / train_samples
         train_accuracy = train_correct / train_samples

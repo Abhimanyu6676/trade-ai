@@ -502,11 +502,13 @@ def evaluate_dataset(
     dataloader: DataLoader,
     criterion: nn.Module,
     device: torch.device,
-) -> tuple[float, int, int]:
-    """Return sample-weighted cross-entropy, correct predictions, and count."""
+) -> tuple[float, int, int, np.ndarray]:
+    """Return loss, overall accuracy counts, and a true-vs-predicted class matrix."""
     total_loss = 0.0
     correct = 0
     sample_count = 0
+    # Rows are true encoded labels and columns are predicted encoded labels.
+    class_confusion = torch.zeros((3, 3), dtype=torch.int64, device=device)
     model.eval()
     with torch.no_grad():
         for batch_X, batch_y in dataloader:
@@ -519,11 +521,18 @@ def evaluate_dataset(
                 criterion,
                 device,
             )
+            predicted = logits.argmax(dim=1)
             total_loss += loss.item() * len(batch_y)
-            correct += int((logits.argmax(dim=1) == batch_y).sum().item())
+            correct += int((predicted == batch_y).sum().item())
+            # Accumulate all class pairs on-device, then transfer the matrix once.
+            encoded_pairs = batch_y * 3 + predicted
+            class_confusion += torch.bincount(
+                encoded_pairs, minlength=9
+            ).reshape(3, 3)
             sample_count += len(batch_y)
     return (
         total_loss / sample_count if sample_count else float("nan"),
         correct,
         sample_count,
+        class_confusion.cpu().numpy(),
     )
