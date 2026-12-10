@@ -13,10 +13,16 @@ artifact sequence; these notes describe this trainer's implementation.
 - [`../trainingDataUtility/walkForwardPlanClass.py`](../trainingDataUtility/walkForwardPlanClass.py)
   builds the shared chronological plan used by GRU and LightGBM, for both
   directions, from eligible dates in the local raw CSVs. The plan cache is
-  created when a base trainer imports it; its session-date set is local to
-  plan construction and is not stored afterward. The raw-frame cache keeps
-  private source frames and returns deep copies to consumers, protecting the
-  cached data from mutation.
+  created when a trainer imports the cache; its session-date set is local to
+  plan construction and is not stored afterward. GRU imports the plan inside
+  `train_gru_model()` so importing the module in a spawned loader worker does
+  not build the plan or load raw CSVs. `RawDfCache` loads each ticker
+  on first request, keeps its private source frame, and returns deep copies to
+  consumers, protecting cached data from mutation. Plan construction requests
+  each configured ticker; later GRU preparation requests use those cached frames.
+- GRU DataLoader workers receive prepared tensor datasets and collate batches;
+  they do not request raw frames from `RawDfCache`. The cache is process-local,
+  so separate parallel direction processes load their own source frames.
 - Import or download new data before starting the trainer. CSVs added after
   the plan cache is created are not reflected in that run's split plan; keep
   source CSVs unchanged while training is active.

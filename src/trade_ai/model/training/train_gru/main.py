@@ -10,9 +10,6 @@ from trade_ai.config.trading_config import (
     model_artifact_paths,
 )
 from trade_ai.logger import logger
-from trade_ai.model.training.trainingDataUtility.walkForwardPlanClass import (
-    WalkForwardPlanCache,
-)
 
 from ...features import FEATURE_SCHEMA_VERSION, GRU_MODEL_INPUT_COLUMNS
 from ..labeling import LABEL_SCHEMA_VERSION
@@ -60,6 +57,12 @@ def train_gru_model(
         torch.set_num_threads(max(1, (os.cpu_count() or 4) // 2))
     logger.info(
         "Initializing %s GRU training pipeline on device: %s", direction, device
+    )
+
+    # Spawned DataLoader workers can import this module to resolve the collate function.
+    # Import the plan only when the training process actually starts this pipeline.
+    from trade_ai.model.training.trainingDataUtility.walkForwardPlanClass import (
+        WalkForwardPlanCache,
     )
 
     # DES-3 create WalkForwardPlan and ticker cache

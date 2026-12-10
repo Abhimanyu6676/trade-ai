@@ -80,8 +80,12 @@ Detach with `Ctrl+B`, then `D`; reconnect with `tmux attach -t trade-ai-training
 ## Data preparation and chronological splits
 
 The ticker universe comes from [`stock_metadata.py`](../stock_metadata.py).
-Trainers load local CSVs through [`util.py`](util.py); model stages do not
-download history themselves. `--download` invokes the shared downloader, which
+The shared downloader and partition helpers live in [`util.py`](util.py); model
+stages do not download history themselves. Raw CSV reads go through
+[`RawDfCache`](trainingDataUtility/rawDfCacheClass.py), which loads a ticker on
+its first request, retains the source frame, and returns a deep copy to each
+consumer. Missing or empty tickers are remembered for the rest of that process.
+`--download` invokes the shared downloader, which
 requests adjacent inclusive 30-calendar-day OpenAlgo chunks with up to three
 attempts. Empty initial chunks are skipped until history begins; an empty chunk
 after that rejects the download to avoid saving a gap. Failed downloads are not
@@ -103,8 +107,12 @@ randomized.
 
 [`WalkForwardPlanCache`](trainingDataUtility/walkForwardPlanClass.py) supplies
 the same pooled eligible-date plan to LightGBM and GRU, for both directions.
-The raw-frame cache returns deep copies to consumers, so feature preparation
-cannot mutate source frames used by other stages.
+Plan construction requests every configured ticker, so each available CSV is
+loaded once into that process's raw-frame cache before later feature preparation
+requests copies from memory. GRU imports the plan inside its training function;
+its DataLoader workers only import batch code and do not build the plan or
+request raw frames. The cache is process-local; separate parallel training
+processes each build their own raw-frame cache.
 After reading the shared plan, each LightGBM direction preloads prepared ticker
 frames once and reuses them across selector, walk-forward, and final-holdout
 partitions. This uses additional memory while avoiding repeated feature and

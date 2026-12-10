@@ -367,20 +367,6 @@ def download_missing_stock_data() -> list[str]:
     return failed_tickers
 
 
-def load_stock_data(ticker: str) -> pd.DataFrame | None:
-    """Load normalized ticker history from its local CSV cache only."""
-    stock_csv = os.path.join(TICK_DATA_DIR, f"{ticker}_history.csv")
-
-    if os.path.exists(stock_csv):
-        logger.info("[%s] Loading local dataset from disk: %s", ticker, stock_csv)
-        return merge_ohlcv_history(pd.read_csv(stock_csv))
-
-    logger.warning(
-        "[%s] Local dataset missing at %s; skipping ticker.", ticker, stock_csv
-    )
-    return None
-
-
 def date_partition_row_bounds(
     timestamps: pd.Series,
     start_date: pd.Timestamp | None,

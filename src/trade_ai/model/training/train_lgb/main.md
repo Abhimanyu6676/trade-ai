@@ -37,9 +37,13 @@ The checkpoint records the ordered
 `0 → -1`, `1 → 0`, `2 → 1`. Prediction-stream manifests also record the
 checkpoint hash so PPO can reject stale forecasts.
 
-The raw-frame cache retains private source DataFrames and returns a deep copy
-to each consumer, including LightGBM feature preparation. This prevents
-feature-building changes from affecting source frames used by other stages.
+`RawDfCache` loads each local ticker CSV on first request, retains its private
+source DataFrame, and returns a deep copy to each consumer, including the plan
+builder and LightGBM feature preparation. This prevents feature-building
+changes from affecting source frames used by other stages. The shared plan
+requests every configured ticker, so later preparation uses cached frames.
+The cache is process-local; separate parallel direction processes load their
+own source frames.
 The separate LightGBM ticker cache is direction-specific and retains each
 complete prepared frame. Partition collection continues to apply the same date
 bounds, fit purge, and non-null target filter; the pandas dtypes preserve
