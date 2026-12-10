@@ -14,6 +14,7 @@ from ..helper import (
     GRUTickerCacheMap,
     collect_gru_partitions_from_cache,
     fit_gru_fixed_epochs,
+    make_gru_loader,
     predict_gru_partition,
 )
 
@@ -52,16 +53,24 @@ def run_walk_forward_folds(
                 "oos": (fold_start, fold_end, False, True),
             },
         )
+
+        fold_train_partition = fold_partitions["fit"]
+
+        fold_train_data = make_gru_loader(
+            fold_train_partition, batch_size, True, device
+        )
         fold_model = fit_gru_fixed_epochs(
-            fold_partitions["fit"],
+            fold_train_data,
             feature_count,
             best_epoch,
-            batch_size,
             learning_rate,
             device,
             seed=42 + fold_index,
             stage="OOS",
         )
+
+        del (fold_train_partition, fold_train_data)
+
         fold_metadata, fold_probabilities = predict_gru_partition(
             fold_model,
             fold_partitions["oos"],

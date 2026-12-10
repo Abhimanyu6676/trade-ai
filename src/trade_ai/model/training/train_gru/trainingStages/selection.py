@@ -84,11 +84,8 @@ def select_n_validate(
         num_classes=3,
     ).to(device)
     optimizer = optim.Adam(model.parameters(), lr=learning_rate)
-    # creates the loss function for this three-class classifier. During training, it compares the model’s raw class scores (logits) with the correct class index and returns a loss: lower means the model assigned a higher score to the correct class.
-    # The targets must be integer class indices 0, 1, or 2; the GRU dataset maps labels -1, 0, and 1 to those indices. The optimizer uses this loss to update the model’s weights.
     criterion = nn.CrossEntropyLoss()
 
-    # Compute the baseline once so it is available with the selected epoch metrics.
     class_prior_validation_multi_logloss = _class_prior_validation_multi_logloss(
         selector_train_partition,
         selector_validation_partition,
@@ -119,7 +116,9 @@ def select_n_validate(
         train_loss_sum = train_metrics.total_loss
         train_samples = train_metrics.total_samples
         if train_metrics.train_correct is None:
-            raise RuntimeError("GRU selector epoch did not calculate training accuracy.")
+            raise RuntimeError(
+                "GRU selector epoch did not calculate training accuracy."
+            )
         train_correct = train_metrics.train_correct
 
         # Validation rows select the epoch count; they are not used to score PPO.

@@ -345,10 +345,9 @@ def collect_gru_partitions_from_cache(
 
 
 def fit_gru_fixed_epochs(
-    train_partition: GRUDatasetPartition,
+    train_data: DataLoader,
     input_dim: int,
     epochs: int,
-    batch_size: int,
     learning_rate: float,
     device: torch.device,
     seed: int,
@@ -361,11 +360,10 @@ def fit_gru_fixed_epochs(
     ).to(device)
     optimizer = optim.Adam(model.parameters(), lr=learning_rate)
     criterion = nn.CrossEntropyLoss()
-    loader = make_gru_loader(train_partition, batch_size, True, device)
     for epoch in range(epochs):
         # Shuffle windows from all tickers together in the active large-batch path.
         process_epoch_batch(
-            loader,
+            train_data,
             device,
             optimizer,
             model,

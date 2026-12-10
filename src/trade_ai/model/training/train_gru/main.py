@@ -148,16 +148,24 @@ def train_gru_model(
             "final": (plan.final_holdout_start, None, False, True),
         },
     )
+
+    final_fit_train_partition = final_partitions["fit"]
+
+    final_fit_train_data = make_gru_loader(
+        final_fit_train_partition, batch_size, True, device
+    )
+
     final_model = fit_gru_fixed_epochs(
-        final_partitions["fit"],
+        final_fit_train_data,
         len(feature_cols),
         best_epoch,
-        batch_size,
         learning_rate,
         device,
         seed=42 + len(plan.oos_folds) + 1,
         stage="final-fit",
     )
+
+    del (final_fit_train_partition, final_fit_train_data)
     # Write through the shared artifact contract so inference loads this trainer's checkpoint.
 
     atomic_torch_save(
