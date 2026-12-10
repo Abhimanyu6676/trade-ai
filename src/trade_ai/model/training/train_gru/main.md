@@ -67,9 +67,9 @@ artifact sequence; these notes describe this trainer's implementation.
   and predictions relative to float32. **TODO:** on a CUDA device, compare
   validation loss/accuracy and final predictions against a float32 run before
   treating the CUDA path as accuracy-equivalent.
-- [`_test_concat_sliding_window_dataset.py`](_test_concat_sliding_window_dataset.py)
+- [`tests/_test_concat_sliding_window_dataset.py`](../tests/_test_concat_sliding_window_dataset.py)
   is a manual benchmark and bit-for-bit batch comparison against
-  `ConcatDataset`. [`_test_directional_data.py`](_test_directional_data.py)
+  `ConcatDataset`. [`tests/_test_directional_data.py`](../tests/_test_directional_data.py)
   compares eligible session dates from raw and prepared data.
 
 ## Epoch selection and refits
