@@ -53,7 +53,7 @@ def train_gru_model(
     model_path.parent.mkdir(parents=True, exist_ok=True)
     feature_cols = list(GRU_MODEL_INPUT_COLUMNS)
 
-    # DES-1 one-time setup DeviceType and thread limits for training
+    # DES-3 one-time setup DeviceType and thread limits for training
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cpu":
         # Reserve some CPU capacity for the two data-loader workers.
@@ -62,7 +62,7 @@ def train_gru_model(
         "Initializing %s GRU training pipeline on device: %s", direction, device
     )
 
-    # DES-1 create WalkForwardPlan and ticker cache
+    # DES-3 create WalkForwardPlan and ticker cache
 
     plan = WalkForwardPlanCache.plan
     ticker_cache = preload_gru_ticker_cache(
@@ -71,8 +71,9 @@ def train_gru_model(
         sequence_length,
     )
 
-    # DES-1 prepare Data for selector training and validation stage
+    # DES-1 Selector and validation stage
 
+    # DES-3 prepare data for selector & validation
     selector_partitions = collect_gru_partitions_from_cache(
         ticker_cache,
         direction,
@@ -101,7 +102,7 @@ def train_gru_model(
         device,
     )
 
-    # DES-1 Selector & validation stage
+    # DES-3 Run Selector & validation stage
     selection = select_n_validate(
         len(feature_cols),
         learning_rate,
@@ -139,6 +140,9 @@ def train_gru_model(
         sequence_length,
     )
 
+    # DES-1 Final Fit stage
+
+    # DES-3 prepare data for Final Fit
     final_partitions = collect_gru_partitions_from_cache(
         ticker_cache,
         direction,
@@ -155,6 +159,7 @@ def train_gru_model(
         final_fit_train_partition, batch_size, True, device
     )
 
+    # Refit with the selected iteration count, leaving the newest dates untouched.
     final_model = fit_gru_fixed_epochs(
         final_fit_train_data,
         len(feature_cols),

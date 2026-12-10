@@ -47,13 +47,13 @@ class LGB_TrainingClass:
 
         logger.info("Initializing %s LightGBM training pipeline.", direction)
 
-        # DES-1 create WalkForwardPlan
-
+        # DES-3 create WalkForwardPlan and ticker cache
         plan = WalkForwardPlanCache.plan
         ticker_cache = preload_lgb_ticker_cache(direction)
 
-        # DES-1 prepare Data for selector training and validation stage
+        # DES-1 Selector and validation stage
 
+        # DES-3 prepare data for selector & validation
         selector_partitions = collect_lgb_partitions_from_cache(
             ticker_cache,
             direction,
@@ -95,7 +95,7 @@ class LGB_TrainingClass:
             "verbose": -1,
         }
 
-        # DES-1 Selector & validation stage
+        # DES-3 Run Selector & validation stage
         # Stop when the isolated selector fails its validation baseline gate.
         selection = select_n_validate(
             selector_train_partition,
@@ -128,7 +128,9 @@ class LGB_TrainingClass:
             categorical_features,
         )
 
-        # Refit with the selected iteration count, leaving the newest dates untouched.
+        # DES-1 Final Fit stage
+
+        # DES-3 prepare data for Final Fit
         final_parts = collect_lgb_partitions_from_cache(
             ticker_cache,
             direction,
@@ -140,6 +142,8 @@ class LGB_TrainingClass:
         final_train = final_parts["final_fit"]
         final_holdout = final_parts["final_holdout"]
         final_train_data = make_lgb_loader(final_train, categorical_features)
+
+        # Refit with the selected iteration count, leaving the newest dates untouched.
         model = lgb.train(
             params,
             final_train_data,
