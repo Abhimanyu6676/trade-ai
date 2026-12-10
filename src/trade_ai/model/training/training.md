@@ -46,6 +46,11 @@ uv run python -m trade_ai.model.training.train_master.main --multi-thread --all
 # Train one specialist or PPO using existing history and OOS artifacts.
 uv run python -m trade_ai.model.training.train_master.main --short_gru
 uv run python -m trade_ai.model.training.train_master.main --meta_ensemble
+
+# To save logs in a file along with showing in terminal run following command
+mkdir -p src/trade_ai/model/.run_cache/logs
+set -o pipefail
+uv run python -m trade_ai.model.training.train_master.main 2>&1 | tee src/trade_ai/model/.run_cache/logs/training.log
 ```
 
 Use `--download` with model flags to fetch missing data before training. The
