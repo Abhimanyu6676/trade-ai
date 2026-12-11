@@ -4,13 +4,11 @@ import numpy as np
 import torch
 from torch.utils.data import ConcatDataset, DataLoader
 
-from trade_ai.model.training.train_gru.concat_sliding_window_dataset import (
-    ConcatSlidingWindowDataset,
-)
-from trade_ai.model.training.train_gru.helper import (
+from ..train_gru.dataBuilder.gru_data_loader import (
     _collate_gru_samples,
 )
-from trade_ai.model.training.train_gru.sliding_window_dataset import (
+from ..train_gru.dataBuilder.gru_sliding_window_dataset import (
+    ConcatSlidingWindowDataset,
     GRUBatch,
     SlidingWindowDataset,
 )
@@ -109,4 +107,4 @@ if __name__ == "__main__":
 # use this test to compare one by one batching `ConcatDataset` vs `ConcatSlidingWindowDataset` for in-build batching
 
 # run command to test
-# ```uv run python -m trade_ai.model.training.tests._test_concat_sliding_window_dataset```
+# ```uv run python -m trade_ai.model.training.tests._test_gru_concat_sliding_window_dataset```

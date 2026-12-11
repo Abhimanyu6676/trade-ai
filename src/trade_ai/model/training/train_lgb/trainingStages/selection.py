@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 
 from trade_ai.logger import logger
-from trade_ai.model.training.train_lgb.helper import LightGBMPartition
+
+from ..lgb_data_types import LightGBMPartition
 
 
 @dataclass(frozen=True)

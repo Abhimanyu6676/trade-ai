@@ -8,13 +8,15 @@ import torch
 
 from trade_ai.config.trading_config import Direction
 from trade_ai.logger import logger
-from trade_ai.model.training.training_types import WalkForwardPlan_t
+from trade_ai.model.training.training_types import (
+    WalkForwardPlan_t,
+)
 
+from ..dataBuilder.gru_cache_provider import collect_gru_partitions_from_cache
+from ..dataBuilder.gru_data_loader import make_gru_DataLoader
+from ..epoch_utils import fit_gru_fixed_epochs
+from ..gru_data_types import GRUTickerCacheMap
 from ..helper import (
-    GRUTickerCacheMap,
-    collect_gru_partitions_from_cache,
-    fit_gru_fixed_epochs,
-    make_gru_loader,
     predict_gru_partition,
 )
 
@@ -56,7 +58,7 @@ def run_walk_forward_folds(
 
         fold_train_partition = fold_partitions["fit"]
 
-        fold_train_data = make_gru_loader(
+        fold_train_data = make_gru_DataLoader(
             fold_train_partition, batch_size, True, device
         )
         fold_model = fit_gru_fixed_epochs(

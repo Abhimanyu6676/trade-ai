@@ -14,20 +14,22 @@ from trade_ai.logger import logger
 from ...features import FEATURE_SCHEMA_VERSION, GRU_MODEL_INPUT_COLUMNS
 from ..labeling import LABEL_SCHEMA_VERSION
 from ..rl.oos_data import write_oos_predictions
+from .dataBuilder.gru_cache_provider import (
+    collect_gru_partitions_from_cache,
+    preload_gru_ticker_cache,
+)
+from .dataBuilder.gru_data_loader import make_gru_DataLoader
+from .epoch_utils import fit_gru_fixed_epochs
 from .gru_training_config import (
-    DEFAULT_BATCH_SIZE,
-    DEFAULT_LEARNING_RATE,
-    DEFAULT_SEQUENCE_LENGTH,
-    MAX_EPOCHS,
-    MIN_EPOCHS,
+    GRU_DEFAULT_BATCH_SIZE,
+    GRU_DEFAULT_LEARNING_RATE,
+    GRU_DEFAULT_SEQUENCE_LENGTH,
+    GRU_MAX_EPOCHS,
+    GRU_MIN_EPOCHS,
 )
 from .helper import (
     atomic_torch_save,
-    collect_gru_partitions_from_cache,
-    fit_gru_fixed_epochs,
-    make_gru_loader,
     predict_gru_partition,
-    preload_gru_ticker_cache,
 )
 from .trainingStages.selection import select_n_validate
 from .trainingStages.walk_forward_folds import run_walk_forward_folds
@@ -35,14 +37,16 @@ from .trainingStages.walk_forward_folds import run_walk_forward_folds
 
 def train_gru_model(
     direction: Direction = "long",
-    epochs: int = MAX_EPOCHS,
-    sequence_length: int = DEFAULT_SEQUENCE_LENGTH,
-    batch_size: int = DEFAULT_BATCH_SIZE,
-    learning_rate: float = DEFAULT_LEARNING_RATE,
+    epochs: int = GRU_MAX_EPOCHS,
+    sequence_length: int = GRU_DEFAULT_SEQUENCE_LENGTH,
+    batch_size: int = GRU_DEFAULT_BATCH_SIZE,
+    learning_rate: float = GRU_DEFAULT_LEARNING_RATE,
 ):
     """Select GRU epochs, create expanding OOS forecasts, then refit for inference."""
-    if not MIN_EPOCHS <= epochs <= MAX_EPOCHS:
-        raise ValueError(f"epochs must be between {MIN_EPOCHS} and {MAX_EPOCHS}")
+    if not GRU_MIN_EPOCHS <= epochs <= GRU_MAX_EPOCHS:
+        raise ValueError(
+            f"epochs must be between {GRU_MIN_EPOCHS} and {GRU_MAX_EPOCHS}"
+        )
     if sequence_length < 1 or batch_size < 1:
         raise ValueError("sequence_length and batch_size must be at least 1")
 
@@ -95,10 +99,10 @@ def train_gru_model(
     selector_validation_partition = selector_partitions["validation"]
 
     # Reuse worker pools across epochs and shuffle fit samples globally by ticker.
-    selector_train_data = make_gru_loader(
+    selector_train_data = make_gru_DataLoader(
         selector_train_partition, batch_size, True, device
     )
-    selector_validation_data = make_gru_loader(
+    selector_validation_data = make_gru_DataLoader(
         selector_validation_partition,
         batch_size,
         False,
@@ -158,7 +162,7 @@ def train_gru_model(
 
     final_fit_train_partition = final_partitions["fit"]
 
-    final_fit_train_data = make_gru_loader(
+    final_fit_train_data = make_gru_DataLoader(
         final_fit_train_partition, batch_size, True, device
     )
 
@@ -241,8 +245,10 @@ def main() -> None:
     # Require an explicit direction so each run writes only one side's artifacts.
     parser = argparse.ArgumentParser(description="Train the shared GRU specialist.")
     parser.add_argument("--direction", choices=("long", "short"), required=True)
-    parser.add_argument("--epochs", type=int, default=MAX_EPOCHS)
-    parser.add_argument("--sequence-length", type=int, default=DEFAULT_SEQUENCE_LENGTH)
+    parser.add_argument("--epochs", type=int, default=GRU_MAX_EPOCHS)
+    parser.add_argument(
+        "--sequence-length", type=int, default=GRU_DEFAULT_SEQUENCE_LENGTH
+    )
     parser.add_argument("--batch-size", type=int, default=2048)
     parser.add_argument("--learning-rate", type=float, default=0.001)
     arguments = parser.parse_args()

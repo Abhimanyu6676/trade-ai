@@ -1,9 +1,5 @@
-"""LightGBM-specific prepared-data cache helpers."""
-
-from dataclasses import dataclass
 from time import perf_counter
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
@@ -14,27 +10,16 @@ from trade_ai.model.stock_metadata import STOCK_METADATA
 from trade_ai.model.training.trainingDataUtility.common import (
     prepare_directional_training_frame,
 )
+from trade_ai.model.training.util import (
+    build_market_metadata,
+    date_partition_row_bounds,
+)
 
-from ..util import build_market_metadata, date_partition_row_bounds
-
-
-@dataclass(frozen=True)
-class LightGBMTickerCache:
-    """Retain one ticker's prepared inputs, labels, and prediction metadata."""
-
-    frame: pd.DataFrame
-
-
-LightGBMTickerCacheMap = dict[str, LightGBMTickerCache]
-
-
-@dataclass
-class LightGBMPartition:
-    """One global, direction-specific partition assembled across tickers."""
-
-    features: pd.DataFrame
-    targets: pd.Series
-    metadata: pd.DataFrame
+from ..lgb_data_types import (
+    LightGBMPartition,
+    LightGBMTickerCache,
+    LightGBMTickerCacheMap,
+)
 
 
 def preload_lgb_ticker_cache(
@@ -154,18 +139,3 @@ def collect_lgb_partitions_from_cache(
             ),
         )
     return partition
-
-
-def make_lgb_loader(
-    partition: LightGBMPartition,
-    categorical_features: list[str],
-    reference: lgb.Dataset | None = None,
-) -> lgb.Dataset:
-    """Wrap one row partition in the LightGBM training input interface."""
-    # Preserve pandas columns and categorical metadata for LightGBM's native dataset.
-    return lgb.Dataset(
-        partition.features,
-        label=partition.targets,
-        reference=reference,
-        categorical_feature=categorical_features,
-    )

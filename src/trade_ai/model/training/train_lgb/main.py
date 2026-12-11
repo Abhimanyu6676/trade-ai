@@ -19,11 +19,11 @@ from ...features import FEATURE_SCHEMA_VERSION, LGB_MODEL_INPUT_COLUMNS
 from ..labeling import LABEL_SCHEMA_VERSION
 from ..rl.oos_data import sha256_file, write_oos_predictions
 from ..util import atomic_write_json
-from .helper import (
+from .dataBuilder.lgb_cache_provide import (
     collect_lgb_partitions_from_cache,
-    make_lgb_loader,
     preload_lgb_ticker_cache,
 )
+from .dataBuilder.lgb_data_loader import make_lgb_DataLoader
 from .trainingStages.selection import select_n_validate
 from .trainingStages.walk_forward_folds import run_walk_forward_folds
 
@@ -73,11 +73,11 @@ class LGB_TrainingClass:
         # Preserve LightGBM's native categorical handling for market metadata.
         categorical_features: list[str] = list(METADATA_FEATURE_COLUMNS)
         # Build LightGBM's fit and validation dataset inputs before selector training.
-        selector_train_data = make_lgb_loader(
+        selector_train_data = make_lgb_DataLoader(
             selector_train_partition,
             categorical_features,
         )
-        selector_validation_data = make_lgb_loader(
+        selector_validation_data = make_lgb_DataLoader(
             selector_validation_partition,
             categorical_features,
             reference=selector_train_data,
@@ -141,7 +141,7 @@ class LGB_TrainingClass:
         )
         final_train = final_parts["final_fit"]
         final_holdout = final_parts["final_holdout"]
-        final_train_data = make_lgb_loader(final_train, categorical_features)
+        final_train_data = make_lgb_DataLoader(final_train, categorical_features)
 
         # Refit with the selected iteration count, leaving the newest dates untouched.
         model = lgb.train(

@@ -124,7 +124,7 @@ precision may use hardware-supported bfloat16 autocast on CPU or CUDA; the CUDA
 path still needs validation-metric and prediction comparison against float32.
 See the [LightGBM notes](train_lgb/main.md) for shared-plan use and the
 [GRU notes](train_gru/main.md) for loader behavior and the CUDA comparison TODO. The
-[sequence-builder notes](train_gru/gru_sequence_builder.md) describe window
+[sequence-builder notes](train_gru/dataBuilder/gru_sequence_builder.md) describe window
 boundaries and context rows.
 
 ## Specialist stages

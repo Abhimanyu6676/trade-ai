@@ -30,6 +30,12 @@ Last reviewed: 2026-12-08.
 
 ### Code quality and refactoring rules
 
+- Break large functions into small, clearly named functions with one
+  responsibility. Use functional decomposition and extract-method refactoring
+  to make each processing step independently understandable.
+- Compose related helpers into a clear pipeline when one stage's output feeds
+  the next. Use generators for large-data pipelines when streaming reduces
+  memory use; avoid them when they add complexity without a practical benefit.
 - Prefer flat guard clauses for invalid or early-exit states so business logic stays shallow and easy to follow.
 - When moving a condition to the caller, remove the now-redundant boolean parameter from the helper instead of passing a hardcoded `True`.
 - Avoid checking the same boolean condition in both branches of an `if`/`elif`; consolidate the control flow to express each state once.

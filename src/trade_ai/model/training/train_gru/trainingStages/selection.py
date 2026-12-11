@@ -10,14 +10,15 @@ from torch.utils.data import DataLoader
 from trade_ai.logger import logger
 from trade_ai.model.models import GRUTradingBrain
 from trade_ai.model.training.train_gru.gru_training_config import (
-    EARLY_STOPPING_PATIENCE,
-    MIN_EPOCHS,
+    GRU_EPOCH_EARLY_STOPPING_PATIENCE,
+    GRU_MIN_EPOCHS,
 )
 from trade_ai.model.training.train_gru.helper import (
-    GRUDatasetPartition,
     evaluate_dataset,
-    process_epoch_batch,
 )
+
+from ..epoch_utils import process_epoch_batch
+from ..gru_data_types import GRUDatasetPartition
 
 
 @dataclass(frozen=True)
@@ -193,14 +194,14 @@ def select_n_validate(
             )
 
         if (
-            epoch + 1 >= MIN_EPOCHS
-            and epoch + 1 - best_epoch >= EARLY_STOPPING_PATIENCE
+            epoch + 1 >= GRU_MIN_EPOCHS
+            and epoch + 1 - best_epoch >= GRU_EPOCH_EARLY_STOPPING_PATIENCE
         ):
             logger.info(
                 "Early stopping at epoch %d: validation loss did not improve for "
                 "%d epochs; best epoch was %d (loss %.4f).",
                 epoch + 1,
-                EARLY_STOPPING_PATIENCE,
+                GRU_EPOCH_EARLY_STOPPING_PATIENCE,
                 best_epoch,
                 best_validation_loss,
             )

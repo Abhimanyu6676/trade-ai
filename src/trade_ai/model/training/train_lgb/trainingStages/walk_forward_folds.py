@@ -8,13 +8,13 @@ import pandas as pd
 
 from trade_ai.config.trading_config import Direction
 from trade_ai.logger import logger
-from trade_ai.model.training.training_types import WalkForwardPlan_t
-
-from ..helper import (
-    LightGBMTickerCacheMap,
-    collect_lgb_partitions_from_cache,
-    make_lgb_loader,
+from trade_ai.model.training.training_types import (
+    WalkForwardPlan_t,
 )
+
+from ..dataBuilder.lgb_cache_provide import collect_lgb_partitions_from_cache
+from ..dataBuilder.lgb_data_loader import make_lgb_DataLoader
+from ..lgb_data_types import LightGBMTickerCacheMap
 
 
 @dataclass(frozen=True)
@@ -50,7 +50,7 @@ def _train_one_walk_forward_fold(
     fold_oos = fold_parts["oos"]
 
     # Fit a fresh model only on rows strictly before this fold's OOS window.
-    fold_train_data = make_lgb_loader(fold_train, categorical_features)
+    fold_train_data = make_lgb_DataLoader(fold_train, categorical_features)
     fold_model = lgb.train(
         params,
         fold_train_data,
@@ -65,8 +65,7 @@ def _train_one_walk_forward_fold(
         fold_model.predict(fold_oos.features), dtype=np.float64
     )
     logger.info(
-        "%s LightGBM walk-forward fold %d/%d: fit rows=%d OOS rows=%d "
-        "OOS dates=%s..%s",
+        "%s LightGBM walk-forward fold %d/%d: fit rows=%d OOS rows=%d OOS dates=%s..%s",
         direction,
         fold_index,
         len(plan.oos_folds),

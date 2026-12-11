@@ -9,29 +9,16 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import sleep
 
-import numpy as np
 import pandas as pd
 
 from trade_ai.config.trading_config import (
-    ENTRY_END_HOUR,
-    ENTRY_END_MINUTE,
-    ENTRY_START_HOUR,
-    ENTRY_START_MINUTE,
     MAX_HOLDING_PERIOD,
 )
 from trade_ai.logger import logger
 from trade_ai.model.stock_metadata import STOCK_METADATA
-from trade_ai.model.training.training_types import WalkForwardPlan_t
 from trade_ai.openalgo.openalgo_client import openalgo
 from trade_ai.openalgo.openalgoTypes import TYPE_OPENALGO_EXCHANGE
 from trade_ai.util import merge_ohlcv_history
-
-from .training_config import (
-    SELECTION_END_FRACTION,
-    SELECTION_FIT_FRACTION,
-    WALK_FORWARD_FOLD_COUNT,
-    WALK_FORWARD_OOS_END_FRACTION,
-)
 
 TICK_DATA_DIR = os.path.join(os.path.dirname(__file__), "tickData")
 
@@ -88,23 +75,6 @@ def global_chronological_boundaries(
     )
 
 
-def eligible_session_dates(frame: pd.DataFrame) -> set[pd.Timestamp]:
-    """Return source-candle dates with at least one eligible label entry time."""
-    if "timestamp" not in frame.columns:
-        raise ValueError("candle frame is missing its timestamp column")
-    timestamps = pd.to_datetime(frame["timestamp"], errors="coerce").dropna()
-    seconds = (
-        timestamps.dt.hour * 3600 + timestamps.dt.minute * 60 + timestamps.dt.second
-    )
-    start_seconds = ENTRY_START_HOUR * 3600 + ENTRY_START_MINUTE * 60
-    end_seconds = ENTRY_END_HOUR * 3600 + ENTRY_END_MINUTE * 60
-    return set(
-        timestamps.loc[
-            (seconds >= start_seconds) & (seconds <= end_seconds)
-        ].dt.normalize()
-    )
-
-
 def global_session_date_boundaries(
     session_dates: Iterable[date | pd.Timestamp],
     train_fraction: float = 0.70,
@@ -135,54 +105,6 @@ def global_session_date_boundaries(
         ),
     )
     return unique_dates[validation_index], unique_dates[oos_index]
-
-
-def global_walk_forward_plan(
-    session_dates: Iterable[date | pd.Timestamp],
-    fold_count: int = WALK_FORWARD_FOLD_COUNT,
-) -> WalkForwardPlan_t:
-    """Plan shared chronological periods over pooled ticker session dates.
-
-    The first 55% fits an initial base model, the next 15% selects its epoch or
-    boosting rounds, the next 20% is divided into expanding OOS folds, and the
-    newest 10% is reserved for final evaluation.
-    """
-    if fold_count < 2:
-        raise ValueError("at least two walk-forward OOS folds are required")
-    unique_dates = pd.DatetimeIndex(
-        sorted({pd.Timestamp(value).normalize() for value in session_dates})
-    )
-    if not len(unique_dates):
-        raise RuntimeError(
-            "No unique session dates are available for the walk-forward plan"
-        )
-
-    validation_index = int(len(unique_dates) * SELECTION_FIT_FRACTION)
-    oos_index = int(len(unique_dates) * SELECTION_END_FRACTION)
-    final_index = int(len(unique_dates) * WALK_FORWARD_OOS_END_FRACTION)
-    if (
-        validation_index < 1
-        or oos_index <= validation_index
-        or final_index - oos_index < fold_count
-        or final_index >= len(unique_dates)
-    ):
-        raise RuntimeError(
-            "Not enough unique session dates for initial fit, validation, "
-            f"{fold_count} OOS folds, and a final holdout"
-        )
-    fold_indices = np.linspace(oos_index, final_index, fold_count + 1).astype(int)
-    if len(set(fold_indices.tolist())) != fold_count + 1:
-        raise RuntimeError(
-            "Not enough unique session dates to form non-empty OOS folds"
-        )
-    fold_boundaries = tuple(unique_dates[index] for index in fold_indices)
-    folds = tuple(zip(fold_boundaries[:-1], fold_boundaries[1:], strict=True))
-    return WalkForwardPlan_t(
-        validation_start=unique_dates[validation_index],
-        oos_start=unique_dates[oos_index],
-        final_holdout_start=unique_dates[final_index],
-        oos_folds=folds,
-    )
 
 
 def download_stock_history_in_chunks(

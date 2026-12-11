@@ -6,10 +6,11 @@ artifact sequence; these notes describe this trainer's implementation.
 
 ## Data and batches
 
-- [`gru_sequence_builder.py`](gru_sequence_builder.py) provides the shared
-  30-candle default and finds windows contained within one calendar date. See
-  the [sequence notes](gru_sequence_builder.md) for training and inference
-  boundaries.
+- [`dataBuilder/gru_sequence_builder.py`](dataBuilder/gru_sequence_builder.py)
+  finds windows contained within one calendar date. The shared sequence length
+  default lives in [`gru_training_config.py`](gru_training_config.py). See the
+  [sequence notes](dataBuilder/gru_sequence_builder.md) for training and
+  inference boundaries.
 - [`../trainingDataUtility/walkForwardPlanClass.py`](../trainingDataUtility/walkForwardPlanClass.py)
   builds the shared chronological plan used by GRU and LightGBM, for both
   directions, from eligible dates in the local raw CSVs. The plan cache is
@@ -34,12 +35,16 @@ artifact sequence; these notes describe this trainer's implementation.
   and final fitting.
 - `collect_gru_partitions_from_cache()` raises if any requested partition has
   no valid sequences, before that partition reaches a loader or prediction step.
-- Fit windows use `TRAIN_WINDOW_STRIDE = 4`; validation, OOS, and final
+- Fit windows use `GRU_TRAIN_WINDOW_STRIDE = 4`; validation, OOS, and final
   predictions use every eligible endpoint.
-- [`SlidingWindowDataset`](sliding_window_dataset.py) stores per-ticker
-  windows. [`ConcatSlidingWindowDataset`](concat_sliding_window_dataset.py)
-  maps global shuffled indices to those datasets and gathers each sub-batch
-  through `__getitems__`, preserving sampler order across tickers.
+- [`dataBuilder/gru_sliding_window_dataset.py`](dataBuilder/gru_sliding_window_dataset.py)
+  stores per-ticker windows. Its `ConcatSlidingWindowDataset` maps global
+  shuffled indices to those datasets and gathers each sub-batch through
+  `__getitems__`, preserving sampler order across tickers.
+- [`dataBuilder/gru_cache_provider.py`](dataBuilder/gru_cache_provider.py)
+  prepares the per-ticker cache and rebuilds date partitions from it.
+- [`dataBuilder/gru_data_loader.py`](dataBuilder/gru_data_loader.py) combines
+  ticker datasets into the training and prediction DataLoaders.
 - Batch size is at least 2,048; CPU runs use two persistent data-loader
   workers and cap PyTorch intra-op threads at half the logical CPU count.
 - [`gru_training_config.py`](gru_training_config.py) owns GRU epoch limits,
@@ -56,9 +61,9 @@ artifact sequence; these notes describe this trainer's implementation.
 - [`trainingStages/walk_forward_folds.py`](trainingStages/walk_forward_folds.py)
   builds each fold's partitions, trains its fresh model, and combines the OOS
   prediction outputs for downstream PPO training.
-- [`helper.py`](helper.py) owns cache and partition preparation, loader
-  construction, shared per-epoch batch processing, fixed-epoch fitting,
-  evaluation helpers, checkpoint saving, and runtime precision selection. It
+- [`helper.py`](helper.py) owns prediction helpers, checkpoint saving, and
+  runtime precision selection. [`epoch_utils.py`](epoch_utils.py) owns shared
+  per-epoch batch processing and fixed-epoch fitting. It
   enables bfloat16 autocast when the selected CPU or CUDA device reports
   support; otherwise model operations use float32. Model parameters and
   optimizer state remain float32, while autocast chooses the operations run in
@@ -67,7 +72,7 @@ artifact sequence; these notes describe this trainer's implementation.
   and predictions relative to float32. **TODO:** on a CUDA device, compare
   validation loss/accuracy and final predictions against a float32 run before
   treating the CUDA path as accuracy-equivalent.
-- [`tests/_test_concat_sliding_window_dataset.py`](../tests/_test_concat_sliding_window_dataset.py)
+- [`tests/_test_gru_concat_sliding_window_dataset.py`](../tests/_test_gru_concat_sliding_window_dataset.py)
   is a manual benchmark and bit-for-bit batch comparison against
   `ConcatDataset`. [`tests/_test_directional_data.py`](../tests/_test_directional_data.py)
   compares eligible session dates from raw and prepared data.
@@ -99,6 +104,3 @@ For a direct run, [`main.py`](main.py) accepts `--direction long|short`, `--epoc
 # Train the long-side specialist with the default sequence and batch sizes.
 uv run python -m trade_ai.model.training.train_gru.main --direction long
 ```
-
-The GRU refactor constraints are in
-[`breakdown_rules.md`](breakdown_rules.md).

@@ -3,8 +3,6 @@
 import numpy as np
 import pandas as pd
 
-DEFAULT_SEQUENCE_LENGTH = 30
-
 
 def session_dates(timestamps: pd.Series) -> np.ndarray:
     """Return local calendar dates for candle timestamps in their current order."""
