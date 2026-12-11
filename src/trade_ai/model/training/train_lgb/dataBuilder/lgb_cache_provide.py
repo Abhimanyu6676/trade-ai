@@ -8,12 +8,10 @@ from trade_ai.logger import logger
 from trade_ai.model.features import LGB_MODEL_INPUT_COLUMNS
 from trade_ai.model.stock_metadata import STOCK_METADATA
 from trade_ai.model.training.trainingDataUtility.common import (
+    build_market_metadata,
     prepare_directional_training_frame,
 )
-from trade_ai.model.training.util import (
-    build_market_metadata,
-    date_partition_row_bounds,
-)
+from trade_ai.model.training.util import date_partition_row_bounds
 
 from ..lgb_data_types import (
     LightGBMPartition,

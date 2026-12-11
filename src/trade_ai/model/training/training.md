@@ -81,10 +81,13 @@ Detach with `Ctrl+B`, then `D`; reconnect with `tmux attach -t trade-ai-training
 
 The ticker universe comes from [`stock_metadata.py`](../stock_metadata.py).
 The shared downloader and partition helpers live in [`util.py`](util.py); model
-stages do not download history themselves. Raw CSV reads go through
-[`RawDfCache`](trainingDataUtility/rawDfCacheClass.py), which loads a ticker on
-its first request, retains the source frame, and returns a deep copy to each
-consumer. Missing or empty tickers are remembered for the rest of that process.
+stages do not download history themselves. Shared feature-frame preparation
+and PPO prediction metadata assembly live in
+[`trainingDataUtility/common.py`](trainingDataUtility/common.py). Raw CSV reads
+go through [`RawDfCache`](trainingDataUtility/rawDfCacheClass.py), which loads a
+ticker on its first request, retains the source frame, and returns a deep copy
+to each consumer. Missing or empty tickers are remembered for the rest of that
+process.
 `--download` invokes the shared downloader, which
 requests adjacent inclusive 30-calendar-day OpenAlgo chunks with up to three
 attempts. Empty initial chunks are skipped until history begins; an empty chunk

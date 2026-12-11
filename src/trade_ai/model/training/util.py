@@ -312,22 +312,3 @@ def date_partition_row_bounds(
     if purge_before_end:
         end_row = max(start_row, end_row - MAX_HOLDING_PERIOD)
     return start_row, end_row
-
-
-def build_market_metadata(
-    frame: pd.DataFrame,
-    ticker: str,
-    row_indices: Iterable[int] | None = None,
-) -> pd.DataFrame:
-    """Select PPO price and market-context rows aligned to predictions."""
-    # GRU supplies sequence endpoint positions; LightGBM passes its selected
-    # rows directly. Both routes produce one metadata row per prediction.
-    selected = frame if row_indices is None else frame.iloc[list(row_indices)]
-
-    # Keep close for simulated returns and ATR/volatility for PPO observations;
-    # timestamp and ticker let the OOS loader align the four specialist streams.
-    metadata = selected[
-        ["timestamp", "close", "ATR_14_1m", "Vol_Ratio_10_30_1m"]
-    ].copy()
-    metadata.insert(0, "ticker", ticker)
-    return metadata.reset_index(drop=True)
