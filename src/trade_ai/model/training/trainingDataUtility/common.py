@@ -31,6 +31,31 @@ def build_market_metadata(
     return metadata.reset_index(drop=True)
 
 
+def date_partition_row_bounds(
+    timestamps: pd.Series,
+    start_date: pd.Timestamp | None,
+    end_date: pd.Timestamp | None,
+    purge_before_end: bool,
+) -> tuple[int, int]:
+    """Map a chronological date range to start-inclusive row bounds."""
+    # Convert optional calendar boundaries into positions in the sorted ticker
+    # frame; omitted boundaries mean the beginning or end of that frame.
+    start_row = (
+        int(timestamps.searchsorted(start_date)) if start_date is not None else 0
+    )
+    end_row = (
+        int(timestamps.searchsorted(end_date))
+        if end_date is not None
+        else len(timestamps)
+    )
+
+    # Purge the label look-ahead horizon at fit boundaries so labels in this
+    # partition cannot inspect candles assigned to the next date partition.
+    if purge_before_end:
+        end_row = max(start_row, end_row - MAX_HOLDING_PERIOD)
+    return start_row, end_row
+
+
 def prepare_directional_training_frame(
     ticker: str,
     direction: Direction,

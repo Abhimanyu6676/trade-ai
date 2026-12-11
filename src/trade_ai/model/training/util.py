@@ -3,7 +3,6 @@
 import asyncio
 import json
 import os
-from collections.abc import Iterable
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -11,9 +10,6 @@ from time import sleep
 
 import pandas as pd
 
-from trade_ai.config.trading_config import (
-    MAX_HOLDING_PERIOD,
-)
 from trade_ai.logger import logger
 from trade_ai.model.stock_metadata import STOCK_METADATA
 from trade_ai.openalgo.openalgo_client import openalgo
@@ -39,72 +35,6 @@ def atomic_write_json(path: str | Path, data: dict[str, object]) -> None:
     finally:
         if temporary_path and os.path.exists(temporary_path):
             os.unlink(temporary_path)
-
-
-def global_chronological_boundaries(
-    feature_frames: Iterable[pd.DataFrame],
-    train_fraction: float = 0.70,
-    validation_fraction: float = 0.15,
-) -> tuple[pd.Timestamp, pd.Timestamp]:
-    """Choose global timestamp boundaries for fit, selection, and OOS periods.
-
-    The function uses pooled session dates so every ticker shares the same
-    whole-session boundaries. Later history from one ticker cannot enter the
-    fit while an earlier session from another ticker is treated as OOS.
-    """
-    if not 0 < train_fraction < 1 or not 0 < validation_fraction < 1:
-        raise ValueError("split fractions must be between zero and one")
-    if train_fraction + validation_fraction >= 1:
-        raise ValueError("train and validation fractions must sum to less than one")
-
-    labeled_dates = [
-        pd.to_datetime(frame.loc[frame["target"].notna(), "timestamp"])
-        for frame in feature_frames
-        if not frame.empty and "target" in frame
-    ]
-    labeled_dates = [values for values in labeled_dates if not values.empty]
-    if not labeled_dates:
-        raise RuntimeError(
-            "No labeled timestamps are available for chronological splits"
-        )
-    pooled_timestamps = pd.to_datetime(pd.concat(labeled_dates, ignore_index=True))
-    return global_session_date_boundaries(
-        pooled_timestamps.dt.normalize().tolist(),
-        train_fraction,
-        validation_fraction,
-    )
-
-
-def global_session_date_boundaries(
-    session_dates: Iterable[date | pd.Timestamp],
-    train_fraction: float = 0.70,
-    validation_fraction: float = 0.15,
-) -> tuple[pd.Timestamp, pd.Timestamp]:
-    """Choose shared whole-session boundaries from unique pooled trade dates."""
-    if not 0 < train_fraction < 1 or not 0 < validation_fraction < 1:
-        raise ValueError("split fractions must be between zero and one")
-    if train_fraction + validation_fraction >= 1:
-        raise ValueError("train and validation fractions must sum to less than one")
-    unique_dates = pd.DatetimeIndex(
-        sorted({pd.Timestamp(value).normalize() for value in session_dates})
-    )
-    if len(unique_dates) < 3:
-        raise RuntimeError(
-            "At least three unique session dates are required for three-way splits"
-        )
-
-    validation_index = max(
-        1,
-        min(len(unique_dates) - 2, int(len(unique_dates) * train_fraction)),
-    )
-    oos_index = max(
-        validation_index + 1,
-        min(
-            len(unique_dates) - 1,
-            int(len(unique_dates) * (train_fraction + validation_fraction)),
-        ),
-    )
-    return unique_dates[validation_index], unique_dates[oos_index]
 
 
 def download_stock_history_in_chunks(
@@ -287,28 +217,3 @@ def download_missing_stock_data() -> list[str]:
     else:
         logger.info("Finished downloading all missing ticker history.")
     return failed_tickers
-
-
-def date_partition_row_bounds(
-    timestamps: pd.Series,
-    start_date: pd.Timestamp | None,
-    end_date: pd.Timestamp | None,
-    purge_before_end: bool,
-) -> tuple[int, int]:
-    """Map a chronological date range to start-inclusive row bounds."""
-    # Convert optional calendar boundaries into positions in the sorted ticker
-    # frame; omitted boundaries mean the beginning or end of that frame.
-    start_row = (
-        int(timestamps.searchsorted(start_date)) if start_date is not None else 0
-    )
-    end_row = (
-        int(timestamps.searchsorted(end_date))
-        if end_date is not None
-        else len(timestamps)
-    )
-
-    # Purge the label look-ahead horizon at fit boundaries so labels in this
-    # partition cannot inspect candles assigned to the next date partition.
-    if purge_before_end:
-        end_row = max(start_row, end_row - MAX_HOLDING_PERIOD)
-    return start_row, end_row

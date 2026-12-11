@@ -12,10 +12,10 @@ from trade_ai.logger import logger
 from trade_ai.model.stock_metadata import STOCK_METADATA
 from trade_ai.model.training.trainingDataUtility.common import (
     build_market_metadata,
+    date_partition_row_bounds,
     prepare_directional_training_frame,
 )
 
-from ...util import date_partition_row_bounds
 from ..gru_data_types import GRUDatasetPartition, GRUTickerCache, GRUTickerCacheMap
 from ..gru_training_config import GRU_TRAIN_WINDOW_STRIDE
 from .gru_sequence_builder import session_dates, valid_window_starts
