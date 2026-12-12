@@ -55,36 +55,19 @@ def amp_dtype_for_device(device: torch.device) -> torch.dtype | None:
 # DES-2 GRU training helper functions
 
 import os
-from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from time import perf_counter
-from typing import cast
 
 import numpy as np
 import pandas as pd
-from torch import nn, optim
-from torch.utils.data import DataLoader, default_collate
+from torch import nn
+from torch.utils.data import DataLoader
 
-from trade_ai.config.trading_config import (
-    Direction,
-)
 from trade_ai.logger import logger
 from trade_ai.model.models import GRUTradingBrain
-from trade_ai.model.stock_metadata import STOCK_METADATA
 
-from ..util import (
-    build_market_metadata,
-    date_partition_row_bounds,
-    prepare_directional_training_frame,
-)
-from .concat_sliding_window_dataset import ConcatSlidingWindowDataset
-from .gru_sequence_builder import (
-    session_dates,
-    valid_window_starts,
-)
-from .sliding_window_dataset import GRUBatch, SlidingWindowDataset
-from .training_config import GRU_CPU_WORKERS, GRU_MIN_BATCH_SIZE, TRAIN_WINDOW_STRIDE
+from .dataBuilder.gru_data_loader import make_gru_DataLoader
+from .gru_data_types import GRUDatasetPartition
 
 
 def atomic_torch_save(checkpoint: dict[str, object], path: Path) -> None:
@@ -102,68 +85,6 @@ def atomic_torch_save(checkpoint: dict[str, object], path: Path) -> None:
     finally:
         if temporary_path and os.path.exists(temporary_path):
             os.unlink(temporary_path)
-
-
-@dataclass(frozen=True)
-class GRUTickerCache:
-    """Keep only the reusable arrays needed to rebuild every GRU date split."""
-
-    features: torch.Tensor
-    targets: np.ndarray
-    session_dates: np.ndarray
-    timestamps: pd.Series
-    metadata_frame: pd.DataFrame
-    valid_starts: np.ndarray
-
-
-GRUDatasetPartition = dict[str, tuple[SlidingWindowDataset, pd.DataFrame]]
-GRUTickerCacheMap = dict[str, GRUTickerCache]
-
-
-def _collate_gru_samples(
-    samples: GRUBatch | list[tuple[torch.Tensor, torch.Tensor]],
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return vectorized batches directly and retain a safe legacy fallback."""
-    # The custom concatenating dataset returns a complete batch from __getitems__.
-    if isinstance(samples, GRUBatch):
-        return samples.features, samples.targets
-    # Older fetchers provide one sample tuple per index; their values stay unchanged.
-    return cast(
-        tuple[torch.Tensor, torch.Tensor],
-        default_collate(samples),
-    )
-
-
-def make_gru_loader(
-    partition: GRUDatasetPartition,
-    batch_size: int,
-    shuffle: bool,
-    device: torch.device,
-) -> DataLoader:
-    """Combine ticker datasets into large, globally shuffled GRU batches."""
-    # Keep ticker order stable before the optional global sampler shuffles fit rows.
-    datasets = [
-        partition[ticker][0]
-        for ticker in sorted(partition)
-        if len(partition[ticker][0]) > 0
-    ]
-    if not datasets:
-        raise RuntimeError("Cannot build a GRU loader from an empty partition")
-
-    # Reuse a small worker pool across epochs when training on CPU.
-    worker_count = GRU_CPU_WORKERS if device.type == "cpu" else 0
-    use_cuda = device.type == "cuda"
-    return DataLoader(
-        # Route global sampler indices through each ticker's vectorized batch fetch.
-        ConcatSlidingWindowDataset(datasets),
-        batch_size=max(batch_size, GRU_MIN_BATCH_SIZE),
-        shuffle=shuffle,
-        drop_last=False,
-        num_workers=worker_count,
-        persistent_workers=worker_count > 0,
-        pin_memory=use_cuda,
-        collate_fn=_collate_gru_samples,
-    )
 
 
 def forward_and_loss(
@@ -208,181 +129,6 @@ def _forward_logits(
     return model(batch_X)
 
 
-def preload_gru_ticker_cache(
-    direction: Direction,
-    feature_cols: list[str],
-    sequence_length: int,
-) -> GRUTickerCacheMap:
-    """Prepare each ticker once and retain compact arrays for every date split."""
-    ticker_cache: GRUTickerCacheMap = {}
-    for ticker in STOCK_METADATA:
-        ticker_started = perf_counter()
-        feature_frame = prepare_directional_training_frame(
-            ticker,
-            direction,
-            model_type="gru",
-        )
-        if feature_frame is None:
-            logger.warning("Skipping %s: data unavailable.", ticker)
-            continue
-
-        # Keep model inputs, labels, timestamps, and PPO fields, then release the full frame.
-        clean_frame = feature_frame.dropna(subset=["timestamp"])
-        feature_array = clean_frame[feature_cols].to_numpy(dtype=np.float32)
-        target_array = pd.to_numeric(clean_frame["target"], errors="coerce").to_numpy(
-            dtype=np.float32
-        )
-        dates_array = session_dates(clean_frame["timestamp"])
-        timestamps = pd.to_datetime(clean_frame["timestamp"])
-        metadata_frame = clean_frame[
-            ["timestamp", "close", "ATR_14_1m", "Vol_Ratio_10_30_1m"]
-        ].copy()
-        features_tensor = torch.tensor(feature_array, dtype=torch.float32)
-        valid_starts = valid_window_starts(dates_array, sequence_length)
-        ticker_cache[ticker] = GRUTickerCache(
-            features=features_tensor,
-            targets=target_array,
-            session_dates=dates_array,
-            timestamps=timestamps,
-            metadata_frame=metadata_frame,
-            valid_starts=valid_starts,
-        )
-        logger.info(
-            "Cached %s GRU rows for %s: rows=%d windows=%d elapsed=%.1fs",
-            direction,
-            ticker,
-            len(target_array),
-            len(valid_starts),
-            perf_counter() - ticker_started,
-        )
-        del feature_frame, clean_frame, feature_array
-
-    logger.info(
-        "Prepared reusable %s GRU data for %d tickers.",
-        direction,
-        len(ticker_cache),
-    )
-    return ticker_cache
-
-
-def collect_gru_partitions_from_cache(
-    ticker_cache: GRUTickerCacheMap,
-    direction: Direction,
-    sequence_length: int,
-    requests: dict[
-        str,
-        tuple[pd.Timestamp | None, pd.Timestamp | None, bool, bool],
-    ],
-) -> dict[str, GRUDatasetPartition]:
-    """Build date partitions from cached ticker data without recalculating features."""
-    partitions: dict[str, GRUDatasetPartition] = {name: {} for name in requests}
-    for ticker, cached in ticker_cache.items():
-        # Reapply the exact row bounds and fit purge used by the original collector.
-        row_indices = np.arange(len(cached.targets))
-        for name, (
-            start_date,
-            end_date,
-            purge_before_end,
-            include_metadata,
-        ) in requests.items():
-            start_row, end_row = date_partition_row_bounds(
-                cached.timestamps,
-                start_date,
-                end_date,
-                purge_before_end,
-            )
-            selected_targets = cached.targets.copy()
-            selected_targets[
-                (row_indices < start_row)
-                | (row_indices >= end_row)
-                | ~np.isfinite(selected_targets)
-            ] = np.nan
-            dataset = SlidingWindowDataset(
-                cached.features,
-                selected_targets,
-                cached.session_dates,
-                sequence_length,
-                valid_starts=cached.valid_starts,
-                stride=(TRAIN_WINDOW_STRIDE if name == "fit" else 1),
-            )
-            if not len(dataset):
-                continue
-            metadata = pd.DataFrame()
-            if include_metadata:
-                target_indices = dataset.window_starts + sequence_length - 1
-                metadata = build_market_metadata(
-                    cached.metadata_frame,
-                    ticker,
-                    target_indices,
-                )
-            partitions[name][ticker] = (dataset, metadata)
-
-    for name, partition in partitions.items():
-        logger.info(
-            "%s GRU partition %s: sequences=%d tickers=%d",
-            direction,
-            name,
-            sum(len(dataset) for dataset, _ in partition.values()),
-            len(partition),
-        )
-    return partitions
-
-
-def fit_gru_fixed_epochs(
-    train_partition: GRUDatasetPartition,
-    input_dim: int,
-    epochs: int,
-    batch_size: int,
-    learning_rate: float,
-    device: torch.device,
-    seed: int,
-) -> GRUTradingBrain:
-    """Fit a fresh GRU for a fixed epoch count on all available train tickers."""
-    torch.manual_seed(seed)
-    model = GRUTradingBrain(
-        input_dim=input_dim, hidden_dim=64, num_layers=2, num_classes=3
-    ).to(device)
-    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
-    criterion = nn.CrossEntropyLoss()
-    loader = make_gru_loader(train_partition, batch_size, True, device)
-    for epoch in range(epochs):
-        # Shuffle windows from all tickers together in the active large-batch path.
-        model.train()
-        epoch_started = perf_counter()
-        total_loss = 0.0
-        total_samples = 0
-        for batch_index, (batch_X, batch_y) in enumerate(loader, start=1):
-            batch_X = batch_X.to(device, non_blocking=True)
-            batch_y = batch_y.to(device, non_blocking=True)
-            optimizer.zero_grad(set_to_none=True)
-            _, loss = forward_and_loss(model, batch_X, batch_y, criterion, device)
-            loss.backward()
-            optimizer.step()
-            total_loss += loss.item() * len(batch_y)
-            total_samples += len(batch_y)
-            # Emit periodic progress so a long fold refit remains observable.
-            if batch_index % 25 == 0:
-                logger.info(
-                    "GRU refit epoch %d/%d: batches=%d sequences=%d elapsed=%.1fs",
-                    epoch + 1,
-                    epochs,
-                    batch_index,
-                    total_samples,
-                    perf_counter() - epoch_started,
-                )
-        if not total_samples:
-            raise RuntimeError("GRU refit has no labeled training sequences")
-        logger.info(
-            "Fixed-epoch GRU refit epoch %d/%d: loss=%.4f sequences=%d",
-            epoch + 1,
-            epochs,
-            total_loss / total_samples,
-            total_samples,
-        )
-    model.eval()
-    return model
-
-
 def predict_gru_partition(
     model: GRUTradingBrain,
     partition: GRUDatasetPartition,
@@ -393,7 +139,7 @@ def predict_gru_partition(
     metadata_parts: list[pd.DataFrame] = []
     probability_parts: list[np.ndarray] = []
     model.eval()
-    loader = make_gru_loader(partition, batch_size, False, device)
+    loader = make_gru_DataLoader(partition, batch_size, False, device)
     # Metadata uses the same sorted ticker order as ConcatDataset above.
     for ticker in sorted(partition):
         metadata = partition[ticker][1]
@@ -420,11 +166,13 @@ def evaluate_dataset(
     dataloader: DataLoader,
     criterion: nn.Module,
     device: torch.device,
-) -> tuple[float, int, int]:
-    """Return sample-weighted cross-entropy, correct predictions, and count."""
+) -> tuple[float, int, int, np.ndarray]:
+    """Return loss, overall accuracy counts, and a true-vs-predicted class matrix."""
     total_loss = 0.0
     correct = 0
     sample_count = 0
+    # Rows are true encoded labels and columns are predicted encoded labels.
+    class_confusion = torch.zeros((3, 3), dtype=torch.int64, device=device)
     model.eval()
     with torch.no_grad():
         for batch_X, batch_y in dataloader:
@@ -437,11 +185,16 @@ def evaluate_dataset(
                 criterion,
                 device,
             )
+            predicted = logits.argmax(dim=1)
             total_loss += loss.item() * len(batch_y)
-            correct += int((logits.argmax(dim=1) == batch_y).sum().item())
+            correct += int((predicted == batch_y).sum().item())
+            # Accumulate all class pairs on-device, then transfer the matrix once.
+            encoded_pairs = batch_y * 3 + predicted
+            class_confusion += torch.bincount(encoded_pairs, minlength=9).reshape(3, 3)
             sample_count += len(batch_y)
     return (
         total_loss / sample_count if sample_count else float("nan"),
         correct,
         sample_count,
+        class_confusion.cpu().numpy(),
     )

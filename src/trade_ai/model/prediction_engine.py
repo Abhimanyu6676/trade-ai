@@ -18,6 +18,9 @@ from trade_ai.model.modelTypes import (
     ModelPredictionBreakdown,
     PredictionBreakdown,
 )
+from trade_ai.model.training.train_gru.gru_training_config import (
+    GRU_DEFAULT_SEQUENCE_LENGTH,
+)
 from trade_ai.openalgo.openalgo_client import TYPE_OPENALGO_EXCHANGE, openalgo
 from trade_ai.util import candles_to_dataframe, merge_ohlcv_history
 
@@ -28,8 +31,7 @@ from .features import (
 )
 from .models import GRUTradingBrain, get_model_manager
 from .training.trading_env import UNIFIED_ACTIONS, build_meta_observation
-from .training.train_gru.gru_sequence_builder import (
-    DEFAULT_SEQUENCE_LENGTH,
+from .training.train_gru.dataBuilder.gru_sequence_builder import (
     latest_session_sequence,
 )
 
@@ -55,7 +57,7 @@ def _class_prediction(probabilities: np.ndarray) -> ModelPredictionBreakdown:
 def predict(
     raw_df: pd.DataFrame,
     ticker: str,
-    sequence_length: int = DEFAULT_SEQUENCE_LENGTH,
+    sequence_length: int = GRU_DEFAULT_SEQUENCE_LENGTH,
     portfolio_position: float = 0.0,
     unrealized_return: float = 0.0,
     bars_in_position: int = 0,
@@ -377,7 +379,7 @@ def predict_from_dataframe(
     signal, confidence, breakdown = _predict_normalized(
         df,
         ticker,
-        DEFAULT_SEQUENCE_LENGTH,
+        GRU_DEFAULT_SEQUENCE_LENGTH,
         portfolio_position=portfolio_position,
         unrealized_return=unrealized_return,
         bars_in_position=bars_in_position,

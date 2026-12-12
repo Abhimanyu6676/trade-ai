@@ -2,7 +2,8 @@
 
 This guide owns the end-to-end training pipeline, chronological data splits,
 commands, failure handling, and artifact handoff. Implementation details for
-each stage live in the linked module notes.
+each stage live in the linked module notes. See the [training flow
+diagram](trainingFlow.md) for the stage order and downstream artifact handoff.
 
 ## Trading and label contract
 
@@ -46,10 +47,23 @@ uv run python -m trade_ai.model.training.train_master.main --multi-thread --all
 # Train one specialist or PPO using existing history and OOS artifacts.
 uv run python -m trade_ai.model.training.train_master.main --short_gru
 uv run python -m trade_ai.model.training.train_master.main --meta_ensemble
+
+# To save logs in a file along with showing in terminal run following command
+mkdir -p src/trade_ai/model/.run_cache/logs
+set -o pipefail
+uv run python -m trade_ai.model.training.train_master.main 2>&1 | tee src/trade_ai/model/.run_cache/logs/training.log
 ```
 
 Use `--download` with model flags to fetch missing data before training. The
 multi-thread runner requires `tmux`; the single-thread runner does not.
+When new or refreshed history is imported, finish the download/import stage
+before launching model training. The shared walk-forward plan cache is built
+from local CSVs when a base trainer imports it, so data added afterward will
+not be included in that plan. Keep the CSVs unchanged for the duration of each
+training run. The direction trainers are imported inside their selected stage,
+after the sequential runner finishes its requested download or the parallel
+runner's download worker exits. Importing the runner itself does not initialize
+the walk-forward plan cache.
 For long runs over SSH, start the coordinator inside tmux so it can keep
 collecting stage results after the connection closes:
 
@@ -66,8 +80,15 @@ Detach with `Ctrl+B`, then `D`; reconnect with `tmux attach -t trade-ai-training
 ## Data preparation and chronological splits
 
 The ticker universe comes from [`stock_metadata.py`](../stock_metadata.py).
-Trainers load local CSVs through [`util.py`](util.py); model stages do not
-download history themselves. `--download` invokes the shared downloader, which
+The shared downloader and partition helpers live in [`util.py`](util.py); model
+stages do not download history themselves. Shared feature-frame preparation
+and PPO prediction metadata assembly live in
+[`trainingDataUtility/common.py`](trainingDataUtility/common.py). Raw CSV reads
+go through [`RawDfCache`](trainingDataUtility/rawDfCacheClass.py), which loads a
+ticker on its first request, retains the source frame, and returns a deep copy
+to each consumer. Missing or empty tickers are remembered for the rest of that
+process.
+`--download` invokes the shared downloader, which
 requests adjacent inclusive 30-calendar-day OpenAlgo chunks with up to three
 attempts. Empty initial chunks are skipped until history begins; an empty chunk
 after that rejects the download to avoid saving a gap. Failed downloads are not
@@ -87,16 +108,29 @@ not cross between partitions. Missing or insufficient ticker histories are
 logged and skipped. Date partitions are chronological across tickers, not
 randomized.
 
-[`prepare_directional_training_frame()`](util.py) loads one ticker, builds its
-model features, and attaches direction-specific labels. LightGBM trains on
-individual rows. GRU trains on valid same-session sequences and attaches each
-label to its endpoint. Its loader combines ticker windows into globally
-shuffled batches through vectorized dataset fetching. GRU runtime precision may
-use hardware-supported bfloat16 autocast on CPU or CUDA; the CUDA path still
-needs validation-metric and prediction comparison against float32. See the
-[GRU notes](train_gru/main.md) for module responsibilities, loader behavior,
-and the CUDA comparison TODO. The
-[sequence-builder notes](train_gru/gru_sequence_builder.md) describe window
+[`WalkForwardPlanCache`](trainingDataUtility/walkForwardPlanClass.py) supplies
+the same pooled eligible-date plan to LightGBM and GRU, for both directions.
+Plan construction requests every configured ticker, so each available CSV is
+loaded once into that process's raw-frame cache before later feature preparation
+requests copies from memory. The single-thread coordinator completes an
+optional download before importing a direction trainer. The first selected
+trainer import in each process constructs the shared plan from the available
+CSV files before preparing its model-specific ticker cache. In the coordinator
+path, the parent process prepares GRU tensors before loader workers batch them;
+batch iteration does not request raw frames. The cache is process-local;
+separate parallel training processes each build their own raw-frame cache.
+After reading the shared plan, each LightGBM direction preloads prepared ticker
+frames once and reuses them across selector, walk-forward, and final-holdout
+partitions. This uses additional memory while avoiding repeated feature and
+label computation; see the [LightGBM notes](train_lgb/main.md).
+LightGBM trains on individual rows. GRU trains on valid same-session sequences
+and attaches each label to its endpoint. Its loader combines ticker windows
+into globally shuffled batches through vectorized dataset fetching. GRU runtime
+precision may use hardware-supported bfloat16 autocast on CPU or CUDA; the CUDA
+path still needs validation-metric and prediction comparison against float32.
+See the [LightGBM notes](train_lgb/main.md) for shared-plan use and the
+[GRU notes](train_gru/main.md) for loader behavior and the CUDA comparison TODO. The
+[sequence-builder notes](train_gru/dataBuilder/gru_sequence_builder.md) describe window
 boundaries and context rows.
 
 ## Specialist stages
@@ -105,7 +139,9 @@ Long and short wrappers bind direction while sharing each model-family trainer:
 [LightGBM](train_lgb/main.md) and [GRU](train_gru/main.md). Each specialist
 selects its training settings on chronological validation data, then creates a
 fresh model for each OOS fold using only earlier dates. After OOS generation,
-it refits before the final holdout with the selected rounds or epoch fixed.
+it refits before the final holdout with the selected rounds or epoch fixed. The
+final checkpoint is saved before OOS and final-holdout prediction streams are
+written, so each prediction manifest records the checkpoint used by that run.
 GRU predictions require a full valid same-session sequence.
 
 ## OOS predictions and PPO

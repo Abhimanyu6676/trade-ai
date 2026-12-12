@@ -19,6 +19,10 @@ Last reviewed: 2026-12-08.
   limited to what is necessary for the requested fix.
 - Apply SOLID principles and object-oriented programming concepts wherever they fit the task and codebase; use judgment and avoid forcing abstractions where a simpler design is clearer.
 - Prefer object-oriented design where it fits the module, and follow Don't Repeat Yourself (DRY) principles by reusing shared logic instead of duplicating it.
+- Do not create `__init__.py` files unless the user explicitly asks for them.
+- When GRU and LightGBM stages or outputs have the same responsibility, use
+  consistent names across both models; choose the shared name that best
+  describes the meaning.
 - Whenever adding or modifying code, and whenever providing code blocks in responses, include inline comments that explain the workflow, purpose of each meaningful block, and its role in the larger operation. Use comments to clarify intent rather than restate syntax.
 - When creating or refactoring functions, add a brief docstring describing the function's purpose and detailed `#` comments explaining its workflow and the specific job of each meaningful code block.
 - Keep types with the module they describe in that module's `*Types.py` file. Routes should import and reuse those types when defining request or response contracts; for example, OHLCV candle data and validation belong in [openalgoTypes.py](src/trade_ai/openalgo/openalgoTypes.py).
@@ -26,6 +30,12 @@ Last reviewed: 2026-12-08.
 
 ### Code quality and refactoring rules
 
+- Break large functions into small, clearly named functions with one
+  responsibility. Use functional decomposition and extract-method refactoring
+  to make each processing step independently understandable.
+- Compose related helpers into a clear pipeline when one stage's output feeds
+  the next. Use generators for large-data pipelines when streaming reduces
+  memory use; avoid them when they add complexity without a practical benefit.
 - Prefer flat guard clauses for invalid or early-exit states so business logic stays shallow and easy to follow.
 - When moving a condition to the caller, remove the now-redundant boolean parameter from the helper instead of passing a hardcoded `True`.
 - Avoid checking the same boolean condition in both branches of an `if`/`elif`; consolidate the control flow to express each state once.
@@ -53,6 +63,7 @@ Last reviewed: 2026-12-08.
 ### Verification
 
 - Before concluding any task, run `ruff check .`, `pyright` (or `mypy` if `pyright` is unavailable), and relevant `pytest` tests.
+- If `compileall` is used for syntax verification, remove any `__pycache__` directories it generated after the check.
 - Resolve lint warnings, type errors, and failing tests before concluding. If a required tool is unavailable or no relevant tests exist, state that clearly rather than claiming the check passed.
 
 ## DON'T

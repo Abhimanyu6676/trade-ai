@@ -67,6 +67,10 @@ export PIP_CACHE_DIR="$PWD/.run_cache"
 uv run python src/trade_ai/app.py
 ```
 
+- clean all __pycache__ folder from root recurrently
+```bash
+find . -type d -name "__pycache__" -exec rm -rf {} +
+```
 ## Project structure
 
 ```text
