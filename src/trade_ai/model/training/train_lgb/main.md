@@ -26,12 +26,14 @@ rules.
    the existing checkpoint and prediction streams remain untouched. The
    selector implementation lives in
    [`trainingStages/selection.py`](trainingStages/selection.py).
-4. Train a fresh model for each expanding OOS fold and produce a final model
-   using the selected boosting count. The fold partitions, fresh-model fits,
-   and combined OOS outputs are handled by
+4. Train a fresh model for each expanding OOS fold using the selected boosting
+   count. Fold partitions, fresh-model fits, and combined OOS outputs are
+   handled by
    [`trainingStages/walk_forward_folds.py`](trainingStages/walk_forward_folds.py).
-5. Atomically save the checkpoint, write its schema sidecar, and write OOS and
-   final-holdout prediction streams for PPO.
+5. [`trainingStages/final_fit.py`](trainingStages/final_fit.py) fits and saves
+   the final model with the selected boosting count, writes its schema sidecar,
+   and returns final-holdout predictions. The main trainer then writes both OOS
+   and final-holdout streams, so their manifests record the new checkpoint hash.
 
 The checkpoint records the ordered
 [`LGB_MODEL_INPUT_COLUMNS`](../../features.py) schema and class mapping

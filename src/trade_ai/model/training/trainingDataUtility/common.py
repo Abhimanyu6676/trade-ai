@@ -51,6 +51,7 @@ def date_partition_row_bounds(
 
     # Purge the label look-ahead horizon at fit boundaries so labels in this
     # partition cannot inspect candles assigned to the next date partition.
+    # TODO:when MAX_HOLDING_PERIOD is made optional for new label class, modify this accordingly
     if purge_before_end:
         end_row = max(start_row, end_row - MAX_HOLDING_PERIOD)
     return start_row, end_row

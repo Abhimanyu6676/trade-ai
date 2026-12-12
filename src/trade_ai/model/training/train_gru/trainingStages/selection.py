@@ -5,8 +5,8 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 from torch import nn, optim
-from torch.utils.data import DataLoader
 
+from trade_ai.config.trading_config import Direction
 from trade_ai.logger import logger
 from trade_ai.model.models import GRUTradingBrain
 from trade_ai.model.training.train_gru.gru_training_config import (
@@ -17,8 +17,11 @@ from trade_ai.model.training.train_gru.helper import (
     evaluate_dataset,
 )
 
+from ...training_types import WalkForwardPlan_t
+from ..dataBuilder.gru_cache_provider import collect_gru_partitions_from_cache
+from ..dataBuilder.gru_data_loader import make_gru_DataLoader
 from ..epoch_utils import process_epoch_batch
-from ..gru_data_types import GRUDatasetPartition
+from ..gru_data_types import GRUDatasetPartition, GRUTickerCacheMap
 
 
 @dataclass(frozen=True)
@@ -81,21 +84,23 @@ def _format_per_label_accuracy(class_confusion: np.ndarray) -> str:
 
 
 def select_n_validate(
-    input_dim: int,
+    *,
+    feature_count: int,
     learning_rate: float,
-    selector_train_partition: GRUDatasetPartition,
-    selector_validation_partition: GRUDatasetPartition,
-    selector_train_data: DataLoader,
-    selector_validation_data: DataLoader,
     epochs: int,
+    batch_size: int,
+    sequence_length: int,
     device: torch.device,
+    direction: Direction,
+    ticker_cache: GRUTickerCacheMap,
+    WalkForwardPlan: WalkForwardPlan_t,
 ) -> GRUSelectionResult:
     """Train over epochs, validate each epoch, and return the best epoch count."""
 
-    # DES-1 create the GRU model, Adam optimizer & loss function for every trainable parameter in model
+    # DES: create the GRU model, Adam optimizer & loss function for every trainable parameter in model
     torch.manual_seed(42)
     model = GRUTradingBrain(
-        input_dim=input_dim,
+        input_dim=feature_count,
         hidden_dim=64,
         num_layers=2,
         num_classes=3,
@@ -103,6 +108,40 @@ def select_n_validate(
     optimizer = optim.Adam(model.parameters(), lr=learning_rate)
     criterion = nn.CrossEntropyLoss()
 
+    # DES-1 start epoch loop for GRU
+
+    # DES: prepare training and validation data
+
+    selector_partitions = collect_gru_partitions_from_cache(
+        ticker_cache,
+        direction,
+        sequence_length,
+        {
+            "fit": (None, WalkForwardPlan.validation_start, True, False),
+            "validation": (
+                WalkForwardPlan.validation_start,
+                WalkForwardPlan.oos_start,
+                True,
+                False,
+            ),
+        },
+    )
+
+    selector_train_partition = selector_partitions["fit"]
+    selector_validation_partition = selector_partitions["validation"]
+
+    selector_train_data = make_gru_DataLoader(
+        selector_train_partition, batch_size, True, device
+    )
+
+    selector_validation_data = make_gru_DataLoader(
+        selector_validation_partition,
+        batch_size,
+        False,
+        device,
+    )
+
+    # DES: calculate class_prior_validation_multi_logloss
     class_prior_validation_multi_logloss = _class_prior_validation_multi_logloss(
         selector_train_partition,
         selector_validation_partition,
@@ -112,7 +151,8 @@ def select_n_validate(
         class_prior_validation_multi_logloss,
     )
 
-    # DES-1 start epoch loop for GRU
+    # DES: run epoch loop
+
     best_validation_loss = float("inf")
     best_train_multi_logloss = float("inf")
     best_epoch = 0

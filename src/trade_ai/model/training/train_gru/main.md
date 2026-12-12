@@ -15,12 +15,14 @@ artifact sequence; these notes describe this trainer's implementation.
   builds the shared chronological plan used by GRU and LightGBM, for both
   directions, from eligible dates in the local raw CSVs. The plan cache is
   created when a trainer imports the cache; its session-date set is local to
-  plan construction and is not stored afterward. GRU imports the plan inside
-  `train_gru_model()` so importing the module in a spawned loader worker does
-  not build the plan or load raw CSVs. `RawDfCache` loads each ticker
-  on first request, keeps its private source frame, and returns deep copies to
-  consumers, protecting cached data from mutation. Plan construction requests
-  each configured ticker; later GRU preparation requests use those cached frames.
+  plan construction and is not stored afterward. The master coordinator imports
+  the GRU trainer when its training stage starts, after any requested download;
+  importing the trainer then builds the plan from the available CSVs, before
+  `preload_gru_ticker_cache()` requests prepared ticker frames.
+  `RawDfCache` loads each ticker on first request, keeps its private source
+  frame, and returns deep copies to consumers, protecting cached data from
+  mutation. Plan construction requests each configured ticker; later GRU
+  preparation requests use those cached frames.
 - GRU DataLoader workers receive prepared tensor datasets and collate batches;
   they do not request raw frames from `RawDfCache`. The cache is process-local,
   so separate parallel direction processes load their own source frames.
@@ -61,6 +63,10 @@ artifact sequence; these notes describe this trainer's implementation.
 - [`trainingStages/walk_forward_folds.py`](trainingStages/walk_forward_folds.py)
   builds each fold's partitions, trains its fresh model, and combines the OOS
   prediction outputs for downstream PPO training.
+- [`trainingStages/final_fit.py`](trainingStages/final_fit.py) fits the final
+  model with the selected epoch count, saves the checkpoint, and returns
+  final-holdout predictions. The main trainer writes OOS and final prediction
+  streams after the checkpoint is saved so their manifests match that model.
 - [`helper.py`](helper.py) owns prediction helpers, checkpoint saving, and
   runtime precision selection. [`epoch_utils.py`](epoch_utils.py) owns shared
   per-epoch batch processing and fixed-epoch fitting. It

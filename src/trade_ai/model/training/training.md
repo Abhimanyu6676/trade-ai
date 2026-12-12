@@ -2,7 +2,8 @@
 
 This guide owns the end-to-end training pipeline, chronological data splits,
 commands, failure handling, and artifact handoff. Implementation details for
-each stage live in the linked module notes.
+each stage live in the linked module notes. See the [training flow
+diagram](trainingFlow.md) for the stage order and downstream artifact handoff.
 
 ## Trading and label contract
 
@@ -59,11 +60,10 @@ When new or refreshed history is imported, finish the download/import stage
 before launching model training. The shared walk-forward plan cache is built
 from local CSVs when a base trainer imports it, so data added afterward will
 not be included in that plan. Keep the CSVs unchanged for the duration of each
-training run.
-**TODO:** defer importing `sequence_runner.py` or `parallel_runner.py` until
-the requested download stage has completed, and ensure those imports cannot
-initialize the GRU plan cache early. This keeps the cache tied to the newly
-downloaded local CSVs.
+training run. The direction trainers are imported inside their selected stage,
+after the sequential runner finishes its requested download or the parallel
+runner's download worker exits. Importing the runner itself does not initialize
+the walk-forward plan cache.
 For long runs over SSH, start the coordinator inside tmux so it can keep
 collecting stage results after the connection closes:
 
@@ -112,10 +112,13 @@ randomized.
 the same pooled eligible-date plan to LightGBM and GRU, for both directions.
 Plan construction requests every configured ticker, so each available CSV is
 loaded once into that process's raw-frame cache before later feature preparation
-requests copies from memory. GRU imports the plan inside its training function;
-its DataLoader workers only import batch code and do not build the plan or
-request raw frames. The cache is process-local; separate parallel training
-processes each build their own raw-frame cache.
+requests copies from memory. The single-thread coordinator completes an
+optional download before importing a direction trainer. The first selected
+trainer import in each process constructs the shared plan from the available
+CSV files before preparing its model-specific ticker cache. In the coordinator
+path, the parent process prepares GRU tensors before loader workers batch them;
+batch iteration does not request raw frames. The cache is process-local;
+separate parallel training processes each build their own raw-frame cache.
 After reading the shared plan, each LightGBM direction preloads prepared ticker
 frames once and reuses them across selector, walk-forward, and final-holdout
 partitions. This uses additional memory while avoiding repeated feature and
@@ -136,7 +139,9 @@ Long and short wrappers bind direction while sharing each model-family trainer:
 [LightGBM](train_lgb/main.md) and [GRU](train_gru/main.md). Each specialist
 selects its training settings on chronological validation data, then creates a
 fresh model for each OOS fold using only earlier dates. After OOS generation,
-it refits before the final holdout with the selected rounds or epoch fixed.
+it refits before the final holdout with the selected rounds or epoch fixed. The
+final checkpoint is saved before OOS and final-holdout prediction streams are
+written, so each prediction manifest records the checkpoint used by that run.
 GRU predictions require a full valid same-session sequence.
 
 ## OOS predictions and PPO

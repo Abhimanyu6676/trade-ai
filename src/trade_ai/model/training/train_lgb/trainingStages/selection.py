@@ -6,9 +6,13 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
+from trade_ai.config.trading_config import Direction
 from trade_ai.logger import logger
 
-from ..lgb_data_types import LightGBMPartition
+from ...training_types import WalkForwardPlan_t
+from ..dataBuilder.lgb_cache_provide import collect_lgb_partitions_from_cache
+from ..dataBuilder.lgb_data_loader import make_lgb_DataLoader
+from ..lgb_data_types import LightGBMTickerCacheMap
 
 
 @dataclass(frozen=True)
@@ -22,13 +26,45 @@ class LightGBMSelectionResult:
 
 
 def select_n_validate(
-    selector_train_partition: LightGBMPartition,
-    selector_validation_partition: LightGBMPartition,
-    selector_train_data: lgb.Dataset,
-    selector_validation_data: lgb.Dataset,
-    params: dict[str, object],
+    *,
+    ticker_cache: LightGBMTickerCacheMap,
+    direction: Direction,
+    WalkForwardPlan: WalkForwardPlan_t,
+    categorical_features: list[str],
+    model_params: dict[str, object],
 ) -> LightGBMSelectionResult | None:
     """Fit the selector, evaluate validation performance, and return its best round."""
+
+    # DES: prepare training data for selection & validation stage
+
+    selector_partitions = collect_lgb_partitions_from_cache(
+        ticker_cache,
+        direction,
+        {
+            "fit": (None, WalkForwardPlan.validation_start, True, False),
+            "validation": (
+                WalkForwardPlan.validation_start,
+                WalkForwardPlan.oos_start,
+                True,
+                False,
+            ),
+        },
+    )
+
+    selector_train_partition = selector_partitions["fit"]
+    selector_validation_partition = selector_partitions["validation"]
+
+    selector_train_data = make_lgb_DataLoader(
+        selector_train_partition,
+        categorical_features,
+    )
+
+    selector_validation_data = make_lgb_DataLoader(
+        selector_validation_partition,
+        categorical_features,
+        reference=selector_train_data,
+    )
+
     X_train = selector_train_partition.features
     y_train = selector_train_partition.targets
     X_val = selector_validation_partition.features
@@ -56,7 +92,7 @@ def select_n_validate(
     # Pick the boosting count from the middle chronological validation period.
     logger.info("Training LightGBM model across %d estimators...", 500)
     selection_model = lgb.train(
-        params,
+        model_params,
         selector_train_data,
         num_boost_round=500,
         valid_sets=[selector_train_data, selector_validation_data],

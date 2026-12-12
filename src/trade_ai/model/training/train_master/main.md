@@ -30,6 +30,7 @@ implementations.
 Mode and stage flags are documented with runnable examples in the
 [training guide](../training.md).
 
-**TODO:** import the selected sequence or parallel runner only after the
-requested download stage finishes, and keep GRU cache initialization behind
-that boundary so the walk-forward plan uses the downloaded CSVs.
+The coordinator may import the selected runner before downloading. Each runner
+invokes direction-specific trainer wrappers only after its requested download
+stage finishes; the trainer import then initializes the walk-forward plan from
+the available local CSVs. See the [training flow diagram](../trainingFlow.md).
