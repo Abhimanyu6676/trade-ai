@@ -20,3 +20,7 @@ logs
 logs/**
 .run_cache/
 codebase_combined.md
+
+
+# google firestore key
+firestore-key.json
