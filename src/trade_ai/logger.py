@@ -15,7 +15,7 @@ class CustomLogger(logging.Logger):
             # Format the message to stand out
             formatted_msg = f"\n{'=' * 40}\n★ {message} ★\n{'=' * 40}"
             # Pass it to the standard .info() method along with any extra args
-            self._log(HIGHLIGHT_LEVEL, formatted_msg, *args, **kwargs)
+            self._log(HIGHLIGHT_LEVEL, formatted_msg, args, **kwargs)
 
 
 # Tell Python's logging module to use your custom class before calling getLogger

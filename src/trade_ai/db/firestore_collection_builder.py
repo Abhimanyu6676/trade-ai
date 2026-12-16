@@ -1,10 +1,11 @@
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from google.api_core.exceptions import AlreadyExists, GoogleAPIError
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from trade_ai.db.firestore import db
 
@@ -85,6 +86,13 @@ class FirestoreCollection[T: BaseModel]:
         return [self.schema.model_validate(doc.to_dict()) for doc in query.stream()]
 
 
+@dataclass
+class ConnectionStatus:
+    connected: bool = False
+    state_loaded: bool = False
+    error: str | None = None
+
+
 class FirestoreSingleton[T: BaseModel]:
     def __init__(self, collection_name: str, fixed_doc_id: str, schema: type[T]):
         self.collection_name = collection_name
@@ -135,32 +143,29 @@ class FirestoreSingleton[T: BaseModel]:
 
     def check_connection_and_state(
         self, expected_doc_id: str | None = None, timeout: float = 5.0
-    ) -> dict:
+    ) -> ConnectionStatus:
         """
         Verifies live network/auth connectivity to Firestore and checks if state is loaded.
         """
-        status = {"connected": False, "state_loaded": False, "error": None}
+        status: ConnectionStatus = ConnectionStatus()
         try:
             # 1. Force a lightweight network call (limit(1) minimizes read billing)
             docs = list(self._collection.limit(1).stream(timeout=timeout))
-            status["connected"] = True
+            status.connected = True
 
             # 2. Check if state is loaded (either specific doc ID or any doc in collection)
             if expected_doc_id:
                 doc = self.doc_ref.get(timeout=timeout)
-                status["state_loaded"] = doc.exists
+                status.state_loaded = doc.exists
             else:
-                status["state_loaded"] = len(docs) > 0
+                status.state_loaded = len(docs) > 0
 
         except GoogleAPIError as e:
-            status["error"] = f"GCP API Error: {e}"
+            status.error = f"GCP API Error: {e}"
         except Exception as e:
-            status["error"] = f"Connection failed: {e!s}"
+            status.error = f"Connection failed: {e!s}"
 
         return status
-
-
-from pydantic import TypeAdapter, ValidationError
 
 
 class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):

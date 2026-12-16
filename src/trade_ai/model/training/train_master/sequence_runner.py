@@ -5,18 +5,28 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Sequence
 
+from trade_ai.config.trading_config import SCHEMA_VERSION
+from trade_ai.db.schema import (
+    TRAINING_SESSION_VERSION_DATA_CLASS_TYPE,
+    generate_unique_version,
+)
+from trade_ai.db.state_store import trainingStore as store
 from trade_ai.environmentLoader import load_environment
 from trade_ai.logger import logger
 from trade_ai.model.modelTypes import BASE_MODELS
 from trade_ai.model.training.train_master.selector_helper import (
     TrainingCommand,
     parse_training_command,
+    select_training_resume_option,
 )
 from trade_ai.model.training.train_master.util import (
     literal_to_string_values,
     log_duration,
     safe_stage,
 )
+
+from ...features import FEATURE_SCHEMA_VERSION
+from ..labeling import LABEL_SCHEMA_VERSION
 
 MODEL_TRAINERS: dict[BASE_MODELS, Callable[[], bool]] = {}
 
@@ -104,7 +114,7 @@ class TrainingRunner:
     """Run selected training stages in the current process."""
 
     @safe_stage("Training run failed.")
-    def run(self, command: TrainingCommand) -> bool:
+    def run(self, command: TrainingCommand, resume_training: bool = False) -> bool:
         """Download requested data and execute the selected training stages."""
         has_base_models = bool(command.long_models or command.short_models)
         has_training_stages = has_base_models or command.train_meta_agent
@@ -116,6 +126,34 @@ class TrainingRunner:
         # Do not invoke the timed downloader stage unless the user requested it.
         if command.download_data:
             self._download_data()
+
+        # DES: check & compare ACTIVE_TRAINING_SESSION
+        store_status = store.status()
+        logger.highlight(f"Now checking DB==, {store_status}")
+        if not store_status.state_loaded:
+            logger.error(
+                "Store ACTIVE_TRAINING_SESSION doesn't exist, Default doc will be created with '1_1_1'"
+            )
+            store.createDefaultActiveTrainingSessionVersion()
+            logger.info(
+                f"created ACTIVE_TRAINING_SESSION doc: {store.activeTrainingSessionVersion()}"
+            )
+        activeTrainingSessionVersion = store.activeTrainingSessionVersion()
+        logger.info(f"activeTrainingSessionVersion = {activeTrainingSessionVersion}")
+        currentTrainingSessionVersion = generate_unique_version(
+            TRAINING_SESSION_VERSION_DATA_CLASS_TYPE(
+                SCHEMA_VERSION=SCHEMA_VERSION,
+                FEATURE_SCHEMA_VERSION=FEATURE_SCHEMA_VERSION,
+                LABEL_SCHEMA_VERSION=LABEL_SCHEMA_VERSION,
+            )
+        )
+        logger.info(f"currentTrainingSessionVersion = {currentTrainingSessionVersion}")
+        if currentTrainingSessionVersion != activeTrainingSessionVersion:
+            logger.error(
+                "TrainingSessionVersion mismatch between active and current, version can only be incremented and not vice-versa. either update the version in DB manually or update local repo version numbers to proceed"
+            )
+        # compare activeTrainingSessionVersion with current version
+        return True
 
         # Run long group first (lgb -> gru), then short group (lgb -> gru).
         long_succeeded = self._train_direction_group("Long", command.long_models)
@@ -215,14 +253,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # Use the provided arguments when called programmatically, or read the CLI arguments.
     args = list(sys.argv[1:] if argv is None else argv)
-    command = parse_training_command(args or [])
+    command, remaining_args = parse_training_command(args or [], False)
 
     if command is None:
         print("Select at least one training option.", file=sys.stderr)
         return 1
 
+    resume_training, _ = select_training_resume_option(remaining_args, False)
     # Return a process exit status so tmux records whether the training run succeeded.
-    return 0 if TrainingRunner().run(command) else 1
+    return 0 if TrainingRunner().run(command, resume_training) else 1
 
 
 if __name__ == "__main__":
