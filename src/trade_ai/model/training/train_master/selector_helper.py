@@ -201,7 +201,7 @@ def select_training_resume_option(
 
     if show_prompt and sys.stdin.isatty() and sys.stdout.isatty():
         resume = ConfirmPrompt(
-            message="Resume training from the last checkpoint?",
+            message="Resume training from the last checkpoint if exists?",
             default=False,
         ).execute()
         return bool(resume), remaining_args

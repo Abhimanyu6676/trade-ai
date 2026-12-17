@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 
-from trade_ai.db.state_store import trainingStore
 from trade_ai.environmentLoader import load_environment
 from trade_ai.logger import logger
 from trade_ai.model.training.train_master.selector_helper import (
@@ -19,9 +18,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Keep mode parsing here small; the selected runner owns all training behavior.
     # Load shared settings before calling either coordinator or an internal worker.
     load_environment()
-    logger.info("fetching store state")
-    state = trainingStore.getState()
-    logger.info(f"trainingStore state : {state}")
 
     arguments = list(sys.argv[1:] if argv is None else argv)
     mode, training_arguments = select_training_mode(arguments)
@@ -38,7 +34,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_worker(training_arguments)
 
     # Parse the remaining model/download flags once, then pass the command to its runner.
-    training_command = parse_training_command(training_arguments)
+    training_command, _ = parse_training_command(training_arguments)
 
     if training_command is None:
         logger.info("Select at-least 1 training stage to proceed")

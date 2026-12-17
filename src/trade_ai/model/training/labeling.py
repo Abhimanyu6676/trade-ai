@@ -19,7 +19,7 @@ from trade_ai.config.trading_config import (
 )
 from trade_ai.logger import logger
 
-LABEL_SCHEMA_VERSION = 4
+LABEL_SCHEMA_VERSION = 1
 
 
 def apply_triple_barrier(

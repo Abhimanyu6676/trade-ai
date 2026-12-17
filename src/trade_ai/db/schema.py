@@ -5,18 +5,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from trade_ai.config.trading_config import Direction
 
-
-class IndicatorSnapshot(BaseModel):
-    ema9: float
-    ema21: float
-    macd: float
-    macd_signal: float
-    rsi: float
-    volume_ratio: float
-
-
 TRAINING_status = Literal["IN_PROGRESS", "FINISHED"]
-SESSION_training_stage = Literal["long_lgb", "long_gru", "short_lgb", "ppo"]
+SESSION_training_models = Literal[
+    "long_lgb", "long_gru", "short_lgb", "short_gru", "ppo"
+]
 
 
 class TRAINING_SESSION_VERSION_DATA_CLASS_TYPE(BaseModel):
@@ -25,18 +17,27 @@ class TRAINING_SESSION_VERSION_DATA_CLASS_TYPE(BaseModel):
     LABEL_SCHEMA_VERSION: int
 
 
-class TrainingSessionStatusSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):
+# DES-1 DB Schema
+
+
+class ActiveTrainingSessionVersionSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ACTIVE_UNIQUE_VERSION: str
+
+
+class TrainingSessionDataSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):
     # Forbid unknown fields so stray keys never pollute Firestore
     model_config = ConfigDict(extra="forbid")
 
     # `${SCHEMA_VERSION}_${FEATURE_SCHEMA_VERSION}_${LABEL_SCHEMA_VERSION}`
-    UNIQUE_VERSION: str = ""
     status: TRAINING_status
-    session_training_stage: SESSION_training_stage
+    UNIQUE_VERSION: str = ""
+    session_training_stage: SESSION_training_models | None = None
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @model_validator(mode="after")
-    def build_unique_version(self) -> TrainingSessionStatusSchema:
+    def build_unique_version(self) -> TrainingSessionDataSchema:
         self.UNIQUE_VERSION = f"{
             generate_unique_version(
                 TRAINING_SESSION_VERSION_DATA_CLASS_TYPE(
@@ -53,7 +54,7 @@ MODEL_family = Literal["gru", "lgb", "ppo"]
 MODEL_training_stage = Literal["selection", "fold-fit", "final_fit"]
 
 
-class ModelTrainingStatusSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):
+class ModelTrainingDataSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):
     model_config = ConfigDict(extra="forbid")
 
     direction: Direction
@@ -64,7 +65,7 @@ class ModelTrainingStatusSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @model_validator(mode="after")
-    def build_unique_version(self) -> ModelTrainingStatusSchema:
+    def build_unique_version(self) -> ModelTrainingDataSchema:
         self.MODEL_UNIQUE_VERSION = f"{
             generate_unique_version(
                 TRAINING_SESSION_VERSION_DATA_CLASS_TYPE(
@@ -75,12 +76,6 @@ class ModelTrainingStatusSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):
             )
         }_{self.direction}_{self.model_family}"
         return self
-
-
-class ActiveTrainingSessionSchema(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    ACTIVE_UNIQUE_VERSION: str
 
 
 def generate_unique_version(

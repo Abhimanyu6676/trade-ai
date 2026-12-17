@@ -19,7 +19,7 @@ class FirestoreCollection[T: BaseModel]:
         self.collection = db.collection(collection_name)
 
     # Creates the document, Fails atomically with AlreadyExists (409)
-    def create(self, doc_id: str, data: dict | T) -> T:
+    def _create(self, doc_id: str, data: dict | T) -> T:
         """Creates a new document ONLY if `doc_id` does not already exist."""
         validated = (
             data if isinstance(data, self.schema) else self.schema.model_validate(data)
@@ -33,7 +33,7 @@ class FirestoreCollection[T: BaseModel]:
             )
 
     # Creates the document, Fails atomically with AlreadyExists (409)
-    def create_auto(self, data: dict | T) -> T:
+    def create(self, data: dict | T) -> T:
         """Creates a new document using `id_field` ONLY if it does not already exist."""
         if not self.id_field:
             raise ValueError(
@@ -47,10 +47,10 @@ class FirestoreCollection[T: BaseModel]:
             raise ValueError(
                 f"Configured id_field '{self.id_field}' resolved to an empty string."
             )
-        return self.create(doc_id, validated)
+        return self._create(doc_id, validated)
 
     # Create or Overwrites the entire document (including timestamp)
-    def save(self, doc_id: str, data: dict | T) -> T:
+    def _save(self, doc_id: str, data: dict | T) -> T:
         validated = (
             data if isinstance(data, self.schema) else self.schema.model_validate(data)
         )
@@ -58,7 +58,7 @@ class FirestoreCollection[T: BaseModel]:
         return validated
 
     # Create or Overwrites the entire document (including timestamp)
-    def save_auto(self, data: dict | T) -> T:
+    def save(self, data: dict | T) -> T:
         """Validates data and uses the configured `id_field` as the Firestore Document ID."""
         if not self.id_field:
             raise ValueError(
@@ -114,7 +114,7 @@ class FirestoreSingleton[T: BaseModel]:
                 f"Singleton document '{self.fixed_doc_id}' already exists and cannot be created twice."
             )
 
-    def upsert(self, data: dict | T) -> T:
+    def _upsert(self, data: dict | T) -> T:
         """Creates the singleton if missing, or overwrites it if it already exists."""
         validated = (
             data if isinstance(data, self.schema) else self.schema.model_validate(data)
@@ -260,14 +260,22 @@ class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):
         return current.model_copy(update=local_update)
 
     def advance_stage(self, *, doc_id: str) -> T:
-        """Automatically moves a document to the next stage in `self.stage_order`."""
+        """Advance to the next ordered stage, initializing null stages at the first one."""
         current = self.get(doc_id)
         if current is None:
             raise FileNotFoundError(
                 f"Document '{doc_id}' not found in '{self.collection.id}'."
             )
 
-        current_stage: S = getattr(current, self.stage_field)
+        current_stage: S | None = getattr(current, self.stage_field)
+        if current_stage is None:
+            # A persisted null stage is uninitialized, so start at the first configured stage.
+            return self.update_stage(
+                doc_id=doc_id,
+                new_stage=self.stage_order[0],
+                enforce_order=False,
+            )
+
         curr_idx = self.stage_order.index(current_stage)
 
         if curr_idx >= len(self.stage_order) - 1:

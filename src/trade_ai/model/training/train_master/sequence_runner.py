@@ -5,12 +5,9 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Sequence
 
-from trade_ai.config.trading_config import SCHEMA_VERSION
-from trade_ai.db.schema import (
-    TRAINING_SESSION_VERSION_DATA_CLASS_TYPE,
-    generate_unique_version,
-)
+from trade_ai.db.main import training_session_data_db
 from trade_ai.db.state_store import trainingStore as store
+from trade_ai.db.store_helper import initiate_n_fetch_store
 from trade_ai.environmentLoader import load_environment
 from trade_ai.logger import logger
 from trade_ai.model.modelTypes import BASE_MODELS
@@ -24,9 +21,6 @@ from trade_ai.model.training.train_master.util import (
     log_duration,
     safe_stage,
 )
-
-from ...features import FEATURE_SCHEMA_VERSION
-from ..labeling import LABEL_SCHEMA_VERSION
 
 MODEL_TRAINERS: dict[BASE_MODELS, Callable[[], bool]] = {}
 
@@ -127,38 +121,48 @@ class TrainingRunner:
         if command.download_data:
             self._download_data()
 
-        # DES: check & compare ACTIVE_TRAINING_SESSION
-        store_status = store.status()
-        logger.highlight(f"Now checking DB==, {store_status}")
-        if not store_status.state_loaded:
-            logger.error(
-                "Store ACTIVE_TRAINING_SESSION doesn't exist, Default doc will be created with '1_1_1'"
-            )
-            store.createDefaultActiveTrainingSessionVersion()
-            logger.info(
-                f"created ACTIVE_TRAINING_SESSION doc: {store.activeTrainingSessionVersion()}"
-            )
-        activeTrainingSessionVersion = store.activeTrainingSessionVersion()
-        logger.info(f"activeTrainingSessionVersion = {activeTrainingSessionVersion}")
-        currentTrainingSessionVersion = generate_unique_version(
-            TRAINING_SESSION_VERSION_DATA_CLASS_TYPE(
-                SCHEMA_VERSION=SCHEMA_VERSION,
-                FEATURE_SCHEMA_VERSION=FEATURE_SCHEMA_VERSION,
-                LABEL_SCHEMA_VERSION=LABEL_SCHEMA_VERSION,
-            )
+        activeTrainingSessionVersion, activeTrainingSessionData = (
+            initiate_n_fetch_store()
         )
-        logger.info(f"currentTrainingSessionVersion = {currentTrainingSessionVersion}")
-        if currentTrainingSessionVersion != activeTrainingSessionVersion:
-            logger.error(
-                "TrainingSessionVersion mismatch between active and current, version can only be incremented and not vice-versa. either update the version in DB manually or update local repo version numbers to proceed"
-            )
-        # compare activeTrainingSessionVersion with current version
-        return True
+
+        if not activeTrainingSessionVersion or not activeTrainingSessionData:
+            logger.info("Training Data cannot be fetched, fix manually")
+            return False
+
+        self.activeTrainingSessionVersion = activeTrainingSessionVersion
+        self.activeTrainingSessionData = activeTrainingSessionData
 
         # Run long group first (lgb -> gru), then short group (lgb -> gru).
-        long_succeeded = self._train_direction_group("Long", command.long_models)
-        short_succeeded = self._train_direction_group("Short", command.short_models)
-        base_training_succeeded = long_succeeded and short_succeeded
+        # long_succeeded = self._train_direction_group("Long", command.long_models)
+        # short_succeeded = self._train_direction_group("Short", command.short_models)
+        # base_training_succeeded = long_succeeded and short_succeeded
+
+        base_training_succeeded = True
+
+        if not self.activeTrainingSessionData.session_training_stage:
+            logger.info(
+                f"starting fresh training, with model {training_session_data_db.stage_order[0]}"
+            )
+            self.activeTrainingSessionData = store.advanceActiveTrainingDataModelStage()
+
+        if (
+            not self.activeTrainingSessionData
+            or not self.activeTrainingSessionData.session_training_stage
+        ):
+            logger.error("error while fetching/setting-up training model stage")
+            return False
+
+        for index, model_name in enumerate(training_session_data_db.stage_order):
+            if model_name in command.long_models or model_name in command.short_models:
+                logger.info(
+                    f"model to be trained : {index} - {model_name}. checking model training status"
+                )
+                parts = model_name.split("_")
+                model_direction, model_family = parts
+                self._train_base_model(model_name)
+            # check if the stage is already trained or is in between
+
+        return True
 
         meta_training_succeeded = True
         if command.train_meta_agent:
@@ -226,7 +230,9 @@ class TrainingRunner:
         if trainer is None:
             logger.error("No trainer registered for model: %s", model_name)
             return False
+        # TODO check if model training for current version is finished or inProgress or haven't started yet
 
+        return False
         succeeded = trainer()
         if succeeded:
             logger.info("Completed training for %s.", model_name)

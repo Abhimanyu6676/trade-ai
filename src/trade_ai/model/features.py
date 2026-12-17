@@ -24,7 +24,7 @@ DEFAULT_EMA_SPANS = (9, 21, 50)
 # Session VWAP ROC is an input only on frames where five bars form early enough.
 VWAP_ROC_TIMEFRAMES = ("1m", "5m", "15m")
 # Increment when the model input feature names, order, or meanings change.
-FEATURE_SCHEMA_VERSION = 13
+FEATURE_SCHEMA_VERSION = 1
 
 
 def _add_multi_timeframe_features(

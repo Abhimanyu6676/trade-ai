@@ -1,33 +1,44 @@
 from .firestore_collection_builder import (
-    FirestoreCollection,
     FirestoreSingleton,
     advanceStageWrapper,
 )
 from .schema import (
-    ActiveTrainingSessionSchema,
+    ActiveTrainingSessionVersionSchema,
     MODEL_training_stage,
-    ModelTrainingStatusSchema,
-    TrainingSessionStatusSchema,
+    ModelTrainingDataSchema,
+    SESSION_training_models,
+    TrainingSessionDataSchema,
 )
 
 STAGE_ORDER: tuple[MODEL_training_stage, ...] = ("selection", "fold-fit", "final_fit")
+SESSION_training_models_order: tuple[SESSION_training_models, ...] = (
+    "long_lgb",
+    "long_gru",
+    "short_lgb",
+    "short_gru",
+    "ppo",
+)
 
 DEFAULT_COLLECTION_NAME = "TRADE_AI_TRAINING"
 
 
 # 3. Pre-configured repositories ready for import
-training_session_status_db = FirestoreCollection(
-    collection_name=DEFAULT_COLLECTION_NAME,
-    schema=TrainingSessionStatusSchema,
-    id_field="UNIQUE_VERSION",
+active_training_version_db = FirestoreSingleton(
+    DEFAULT_COLLECTION_NAME,
+    "ACTIVE_TRAINING_SESSION",
+    ActiveTrainingSessionVersionSchema,
 )
-model_training_status_db = advanceStageWrapper(
+training_session_data_db = advanceStageWrapper(
     collection_name=DEFAULT_COLLECTION_NAME,
-    schema=ModelTrainingStatusSchema,
+    schema=TrainingSessionDataSchema,
+    id_field="UNIQUE_VERSION",
+    stage_field="session_training_stage",
+    stage_order=SESSION_training_models_order,
+)
+model_training_data_db = advanceStageWrapper(
+    collection_name=DEFAULT_COLLECTION_NAME,
+    schema=ModelTrainingDataSchema,
     id_field="MODEL_UNIQUE_VERSION",
     stage_field="model_training_stage",
     stage_order=STAGE_ORDER,
-)
-active_training_session_db = FirestoreSingleton(
-    DEFAULT_COLLECTION_NAME, "ACTIVE_TRAINING_SESSION", ActiveTrainingSessionSchema
 )
