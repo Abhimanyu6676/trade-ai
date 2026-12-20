@@ -27,6 +27,16 @@ PPO trainer from [`train_rl/main.py`](../train_rl/main.py). The wrappers keep
 direction-specific artifacts isolated while reusing the shared model-family
 implementations.
 
+The sequential runner also checks Firestore for the active training version
+and per-model status. It passes the matching model record to LightGBM, which
+can create a missing record. An in-progress record is rejected unless the
+runner is invoked with `resume_training=True`; completed records are skipped.
+The documented `train_master/main.py` entry point does not parse or pass a
+resume selection, though the direct `sequence_runner` entry point accepts
+`--resume`. LightGBM currently returns failure after reading its active stage. See the
+[training lifecycle guide](../training.md) and [Firestore notes](../../db/firestore.md)
+for the current recovery boundary.
+
 Mode and stage flags are documented with runnable examples in the
 [training guide](../training.md).
 

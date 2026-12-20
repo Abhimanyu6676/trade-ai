@@ -10,7 +10,7 @@ SHORT_BASE_MODELS = Literal["short_lgb", "short_gru"]
 LONG_BASE_MODELS = Literal["long_lgb", "long_gru"]
 BASE_MODELS = LONG_BASE_MODELS | SHORT_BASE_MODELS
 META_MODELS = Literal["meta_ensemble"]
-PREDICTION_MODELS = META_MODELS | BASE_MODELS
+PREDICTION_MODELS = BASE_MODELS | META_MODELS
 
 PredictionClass = Literal[-1, 0, 1]
 

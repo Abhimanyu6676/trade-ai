@@ -17,7 +17,6 @@ def initiate_n_fetch_store() -> tuple[
     ActiveTrainingSessionVersionSchema | None, TrainingSessionDataSchema | None
 ]:
     store_status = store.status()
-    logger.info(f"Now checking DB==, {store_status}")
     if not store_status.state_loaded:
         logger.error(
             "Store ACTIVE_TRAINING_SESSION doesn't exist, Default doc will be created with '1_1_1'"
@@ -61,6 +60,10 @@ def initiate_n_fetch_store() -> tuple[
         f"Proceeding with TRAINING_SESSION_VERSION {currentTrainingSessionVersion}"
     )
 
+    if not store._activeTrainingSessionData_status:
+        logger.info("activeTrainingSessionData isn't loaded, attempting to fetch doc")
+        store.load_active_training_data()
+
     activeTrainingSessionData = store.activeTrainingSessionData()
     logger.info(f"activeTrainingSessionData :: {activeTrainingSessionData}")
 
@@ -73,8 +76,10 @@ def initiate_n_fetch_store() -> tuple[
                 SCHEMA_VERSION=SCHEMA_VERSION,
                 FEATURE_SCHEMA_VERSION=FEATURE_SCHEMA_VERSION,
                 LABEL_SCHEMA_VERSION=LABEL_SCHEMA_VERSION,
-                status="IN_PROGRESS",
             )
+        )
+        logger.info(
+            f"Created fresh activeTrainingSessionData : {activeTrainingSessionVersion}"
         )
     if not activeTrainingSessionData:
         logger.error(

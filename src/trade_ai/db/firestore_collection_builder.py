@@ -12,7 +12,11 @@ from trade_ai.db.firestore import db
 
 class FirestoreCollection[T: BaseModel]:
     def __init__(
-        self, *, collection_name: str, schema: type[T], id_field: str | None = None
+        self,
+        *,
+        collection_name: str,
+        schema: type[T],
+        id_field: str | None = None,
     ):
         self.schema = schema
         self.id_field = id_field

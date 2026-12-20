@@ -40,6 +40,17 @@ The checkpoint records the ordered
 `0 → -1`, `1 → 0`, `2 → 1`. Prediction-stream manifests also record the
 checkpoint hash so PPO can reject stale forecasts.
 
+## Firestore stage tracking status
+
+The long and short entry points accept an optional `ModelTrainingDataSchema`
+from the coordinator. When it is missing, `LGB_TrainingClass` creates a
+Firestore record for the matching model with `active_stage="selection"`; it
+then reads and logs that stage. Stage dispatch, stage updates, and completion
+status writes are not implemented yet. The current method returns `False`
+immediately after reading the stage, so the selector, OOS-fold, final-fit, and
+prediction-writing code below that point does not run. This trainer is not
+currently resumable or operational through the coordinator.
+
 `RawDfCache` loads each local ticker CSV on first request, retains its private
 source DataFrame, and returns a deep copy to each consumer, including the plan
 builder and LightGBM feature preparation. This prevents feature-building

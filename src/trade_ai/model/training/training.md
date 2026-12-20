@@ -77,6 +77,25 @@ uv run python -m trade_ai.model.training.train_master.main --multi-thread --all
 
 Detach with `Ctrl+B`, then `D`; reconnect with `tmux attach -t trade-ai-training`.
 
+## Firestore training state
+
+The sequential coordinator checks the active schema, feature, and label version
+in Firestore before training. It then checks a separate model record for each
+selected base model. Missing records are passed to the trainer; LightGBM
+currently creates the initial record. Records marked `IN_PROGRESS` require
+the runner's resume setting, while `FINISHED` records are skipped. The version
+document is not advanced automatically when local versions change. See the
+[Firestore notes](../../db/firestore.md) for the document layout and current
+implementation boundary.
+
+Model-stage recovery is still being wired. The documented
+`train_master/main.py` entry point does not parse or pass a resume option,
+although the sequential-runner module has a direct `--resume` path. The
+LightGBM trainer currently reads or creates its model record, logs the active
+stage, and exits before executing the selection, fold-fit, or final-fit stages.
+The lifecycle below describes the intended specialist pipeline; it is not
+currently reachable through that LightGBM path.
+
 ## Data preparation and chronological splits
 
 The ticker universe comes from [`stock_metadata.py`](../stock_metadata.py).

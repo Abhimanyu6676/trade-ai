@@ -6,6 +6,12 @@ LightGBM and GRU specialists, then hands their forecasts to PPO. The
 handling; see the [LightGBM](train_lgb/main.md), [GRU](train_gru/main.md), and
 [PPO](train_rl/main.md) notes for implementation details.
 
+The specialist path below shows the intended successful lifecycle. Firestore
+version and per-model status checks now run before specialist dispatch, but
+LightGBM's current implementation returns failure after reading its saved
+stage, before the selector or later stages run. See the
+[Firestore notes](../../db/firestore.md) for this in-progress boundary.
+
 ```mermaid
 flowchart TD
     A["train_master/main.py<br/>Choose runner and requested stages"] --> B{"Download requested?"}
