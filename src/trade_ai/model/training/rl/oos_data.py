@@ -67,6 +67,104 @@ def oos_prediction_path(
     return RL_OOS_DIR / f"{direction}_{family}_{suffix}.csv"
 
 
+def merge_oos_predictions(
+    metadata: pd.DataFrame,
+    probabilities: np.ndarray,
+) -> pd.DataFrame:
+    """Validate and combine row metadata with its stop/timeout/target probabilities.
+
+    The returned frame can be written locally or uploaded with the GCS storage
+    helper; metadata row ``i`` stays paired with probability row ``i``.
+    """
+    # Convert once to a numeric array and require one three-class vector per metadata row.
+    probs = np.asarray(probabilities, dtype=np.float64)
+    if probs.ndim != 2 or probs.shape[1] != 3 or len(probs) != len(metadata):
+        raise ValueError("Prediction probabilities must have shape (rows, 3)")
+    if (
+        not np.isfinite(probs).all()
+        or (probs < 0).any()
+        or (probs > 1).any()
+        or not np.allclose(probs.sum(axis=1), 1.0, atol=1e-4)
+    ):
+        raise ValueError("Prediction probability rows must be finite and sum to 1")
+
+    # Require every field PPO uses to join predictions and check fold provenance.
+    missing = {*KEY_COLUMNS, *MARKET_COLUMNS, *PROVENANCE_COLUMNS}.difference(
+        metadata.columns
+    )
+    if missing:
+        raise ValueError(f"OOS metadata is missing columns: {sorted(missing)}")
+
+    # Keep only PPO's stable fields, normalize join keys, and append class probabilities.
+    frame = (
+        metadata[[*KEY_COLUMNS, *MARKET_COLUMNS, *PROVENANCE_COLUMNS]]
+        .copy()
+        .reset_index(drop=True)
+    )
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"]).astype(str)
+    frame["ticker"] = frame["ticker"].astype(str).str.upper()
+    for index, column in enumerate(PREDICTION_COLUMNS):
+        frame[column] = probs[:, index]
+
+    # Remove invalid rows and sort consistently so all model streams join the same way.
+    frame = frame.replace([np.inf, -np.inf], np.nan).dropna()
+    frame = frame.sort_values(["ticker", "timestamp"], kind="stable")
+
+    # Reject empty or duplicate-key output before it becomes a saved PPO stream.
+    if frame.empty:
+        raise ValueError("Prediction data is empty after removing invalid rows")
+    if frame.duplicated(list(KEY_COLUMNS)).any():
+        raise ValueError("Prediction rows contain duplicate ticker/timestamp keys")
+
+    return frame
+
+
+def _write_local_prediction_csv(frame: pd.DataFrame, path: Path) -> None:
+    """Atomically write the validated prediction frame as a local CSV."""
+    # Ensure the destination directory exists before creating a same-directory temporary file.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path: str | None = None
+    try:
+        # A same-directory rename prevents readers from seeing a partial CSV.
+        with NamedTemporaryFile(
+            "w", encoding="utf-8", newline="", dir=path.parent, delete=False
+        ) as temp_file:
+            temp_path = temp_file.name
+            frame.to_csv(temp_file, index=False)
+        os.replace(temp_path, path)
+    finally:
+        # Remove the temporary file if writing or replacement failed.
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
+
+
+def _write_oos_manifest(
+    *,
+    path: Path,
+    direction: Direction,
+    family: ModelFamily,
+    partition: PredictionPartition,
+    checkpoint_path: Path,
+    row_count: int,
+) -> None:
+    """Atomically save schema and checkpoint provenance beside a prediction CSV."""
+    # Tie the stream to its schema, model identity, class order, and source checkpoint.
+    manifest = {
+        "trading_schema_version": SCHEMA_VERSION,
+        "feature_schema_version": FEATURE_SCHEMA_VERSION,
+        "label_schema_version": LABEL_SCHEMA_VERSION,
+        "direction": direction,
+        "family": family,
+        "partition": partition,
+        "checkpoint_sha256": sha256_file(checkpoint_path),
+        "rows": row_count,
+        "class_order": [-1, 0, 1],
+    }
+
+    # Replace the sidecar atomically so its contents are never partially written.
+    _atomic_write_json(Path(f"{path}.schema.json"), manifest)
+
+
 def write_oos_predictions(
     direction: Direction,
     family: ModelFamily,
@@ -93,73 +191,21 @@ def write_oos_predictions(
             f"checkpoint {checkpoint_path}"
         )
 
-    # Align one three-class probability vector with each metadata row.
-    probs = np.asarray(probabilities, dtype=np.float64)
-    if probs.ndim != 2 or probs.shape[1] != 3 or len(probs) != len(metadata):
-        raise ValueError("Prediction probabilities must have shape (rows, 3)")
-    if (
-        not np.isfinite(probs).all()
-        or (probs < 0).any()
-        or (probs > 1).any()
-        or not np.allclose(probs.sum(axis=1), 1.0, atol=1e-4)
-    ):
-        raise ValueError("Prediction probability rows must be finite and sum to 1")
-
-    # Keep the stable keys, market context, and training provenance used by PPO.
-    missing = set((*KEY_COLUMNS, *MARKET_COLUMNS, *PROVENANCE_COLUMNS)).difference(
-        metadata.columns
-    )
-    if missing:
-        raise ValueError(f"OOS metadata is missing columns: {sorted(missing)}")
-
-    # Normalize join keys, then attach probabilities in stop/timeout/target order.
-    frame = (
-        metadata[[*KEY_COLUMNS, *MARKET_COLUMNS, *PROVENANCE_COLUMNS]]
-        .copy()
-        .reset_index(drop=True)
-    )
-    frame["timestamp"] = pd.to_datetime(frame["timestamp"]).astype(str)
-    frame["ticker"] = frame["ticker"].astype(str).str.upper()
-    for index, column in enumerate(PREDICTION_COLUMNS):
-        frame[column] = probs[:, index]
-    frame = frame.replace([np.inf, -np.inf], np.nan).dropna()
-    frame = frame.sort_values(["ticker", "timestamp"], kind="stable")
-
-    # Reject empty or duplicate-key output before writing an ambiguous PPO stream.
-    if frame.empty:
-        raise ValueError("Prediction data is empty after removing invalid rows")
-    if frame.duplicated(list(KEY_COLUMNS)).any():
-        raise ValueError("Prediction rows contain duplicate ticker/timestamp keys")
+    # Build the shared validated frame so local and GCS writers use identical data.
+    frame = merge_oos_predictions(metadata, probabilities)
 
     # Replace the CSV atomically so PPO never reads a partially written stream.
-    RL_OOS_DIR.mkdir(parents=True, exist_ok=True)
     path = oos_prediction_path(direction, family, partition)
-    temp_path: str | None = None
-    try:
-        with NamedTemporaryFile(
-            "w", encoding="utf-8", newline="", dir=path.parent, delete=False
-        ) as temp_file:
-            temp_path = temp_file.name
-            frame.to_csv(temp_file, index=False)
-        os.replace(temp_path, path)
-    finally:
-        if temp_path and os.path.exists(temp_path):
-            os.unlink(temp_path)
+    _write_local_prediction_csv(frame, path)
 
     # Store schema and checkpoint provenance beside the CSV for validation on load.
-    _atomic_write_json(
-        Path(f"{path}.schema.json"),
-        {
-            "trading_schema_version": SCHEMA_VERSION,
-            "feature_schema_version": FEATURE_SCHEMA_VERSION,
-            "label_schema_version": LABEL_SCHEMA_VERSION,
-            "direction": direction,
-            "family": family,
-            "partition": partition,
-            "checkpoint_sha256": sha256_file(checkpoint_path),
-            "rows": len(frame),
-            "class_order": [-1, 0, 1],
-        },
+    _write_oos_manifest(
+        path=path,
+        direction=direction,
+        family=family,
+        partition=partition,
+        checkpoint_path=checkpoint_path,
+        row_count=len(frame),
     )
     return path
 
