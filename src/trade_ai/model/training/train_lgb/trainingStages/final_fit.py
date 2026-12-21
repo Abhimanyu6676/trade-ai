@@ -19,8 +19,7 @@ from ...util import atomic_write_json
 from ..dataBuilder.lgb_cache_provide import collect_lgb_partitions_from_cache
 from ..dataBuilder.lgb_data_loader import make_lgb_DataLoader
 from ..helper import atomic_booster_save
-from ..lgb_data_types import LightGBMTickerCacheMap
-from .selection import LightGBMSelectionResult
+from ..lgb_data_types import LightGBMSelectionResult, LightGBMTickerCacheMap
 
 
 @dataclass

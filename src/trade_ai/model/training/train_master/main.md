@@ -33,9 +33,10 @@ can create a missing record. An in-progress record is rejected unless the
 runner is invoked with `resume_training=True`; completed records are skipped.
 The documented `train_master/main.py` entry point does not parse or pass a
 resume selection, though the direct `sequence_runner` entry point accepts
-`--resume`. LightGBM currently returns failure after reading its active stage. See the
-[training lifecycle guide](../training.md) and [Firestore notes](../../db/firestore.md)
-for the current recovery boundary.
+`--resume`. LightGBM persists and reuses its selection result, while fold and
+final-fit progress still lack recovery records. See the [training lifecycle
+guide](../training.md) and [Firestore notes](../../db/firestore.md) for the
+current recovery boundary.
 
 Mode and stage flags are documented with runnable examples in the
 [training guide](../training.md).

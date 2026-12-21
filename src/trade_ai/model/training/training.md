@@ -88,13 +88,13 @@ document is not advanced automatically when local versions change. See the
 [Firestore notes](../../db/firestore.md) for the document layout and current
 implementation boundary.
 
-Model-stage recovery is still being wired. The documented
-`train_master/main.py` entry point does not parse or pass a resume option,
-although the sequential-runner module has a direct `--resume` path. The
-LightGBM trainer currently reads or creates its model record, logs the active
-stage, and exits before executing the selection, fold-fit, or final-fit stages.
-The lifecycle below describes the intended specialist pipeline; it is not
-currently reachable through that LightGBM path.
+The LightGBM trainer saves a successful selector result in its model document
+before fold training and reuses it on later calls. Later-stage progress and
+completion status are not persisted yet, so this supports recovery after
+selection but does not resume an interrupted fold or final fit. The documented
+`train_master/main.py` entry point also does not parse or pass a resume option,
+although the sequential-runner module has a direct `--resume` path. See the
+[LightGBM notes](train_lgb/main.md) for the selector cache behavior.
 
 ## Data preparation and chronological splits
 

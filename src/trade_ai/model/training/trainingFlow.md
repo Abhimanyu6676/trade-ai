@@ -8,9 +8,9 @@ handling; see the [LightGBM](train_lgb/main.md), [GRU](train_gru/main.md), and
 
 The specialist path below shows the intended successful lifecycle. Firestore
 version and per-model status checks now run before specialist dispatch, but
-LightGBM's current implementation returns failure after reading its saved
-stage, before the selector or later stages run. See the
-[Firestore notes](../../db/firestore.md) for this in-progress boundary.
+LightGBM only persists selector output so far; fold and final-fit progress are
+not saved for recovery. See the [Firestore notes](../../db/firestore.md) for
+this in-progress boundary.
 
 ```mermaid
 flowchart TD

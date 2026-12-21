@@ -1,5 +1,3 @@
-from typing import Any
-
 from trade_ai.config.trading_config import (
     SCHEMA_VERSION,
     Direction,
@@ -12,14 +10,13 @@ from trade_ai.model.stock_metadata import METADATA_FEATURE_COLUMNS
 from ...features import FEATURE_SCHEMA_VERSION
 from ..labeling import LABEL_SCHEMA_VERSION
 from ..rl.oos_data import write_oos_predictions
-from ..training_types import WalkForwardPlan_t, predictionProbabilities_t
+from ..training_types import predictionProbabilities_t
 from ..trainingDataUtility.walkForwardPlanClass import WalkForwardPlanCache
 from .dataBuilder.lgb_cache_provide import (
-    LightGBMTickerCacheMap,
     preload_lgb_ticker_cache,
 )
 from .trainingStages.final_fit import finalFitStageReturn_t, run_final_fit
-from .trainingStages.selection import LightGBMSelectionResult, select_n_validate
+from .trainingStages.selection import select_n_validate
 from .trainingStages.walk_forward_folds import run_walk_forward_folds
 
 
@@ -37,15 +34,15 @@ class LGB_TrainingClass:
         logger.info("Initializing %s LightGBM training pipeline.", self.direction)
         logger.info(f"model_data --, {model_data}")
 
-        # DES: prepare WalkForwardPlan, ticker_cache, model_params and other required data
-        plan = WalkForwardPlanCache.plan
-        ticker_cache = preload_lgb_ticker_cache(self.direction)
+        # region [c1] DES: prepare WalkForwardPlan, ticker_cache, model_params and other required data
+        self.walkForwardPlan = WalkForwardPlanCache.plan
+        self.ticker_cache = preload_lgb_ticker_cache(self.direction)
 
         # Preserve LightGBM's native categorical handling for market metadata.
-        categorical_features: list[str] = list(METADATA_FEATURE_COLUMNS)
+        self.categorical_features: list[str] = list(METADATA_FEATURE_COLUMNS)
 
         # prepare model params
-        model_params = {
+        self.model_params = {
             "objective": "multiclass",
             "num_class": 3,
             "metric": "multi_logloss",
@@ -57,8 +54,9 @@ class LGB_TrainingClass:
             "bagging_freq": 5,
             "verbose": -1,
         }
-        # DES-1 verify which stage to run
+        # endregion c1
 
+        # region [c2] DES: verify which stage to run
         if not model_data:
             logger.info(
                 "No model_data found, creating a fresh model_data before starting training"
@@ -80,127 +78,183 @@ class LGB_TrainingClass:
                 "Cannot proceed without model_data. create a fresh model_data before starting training"
             )
             return False
+        # TODO check if training status is in progress or finished, if finished, then check all stage data and artifacts and skip training
 
         stage = model_data.active_stage
+        self.model_data = model_data
         logger.info(f"model training stage ************ {stage}")
+        # endregion c2
 
-        # DES-1 Run Selector & validation stage
+        # region [c3] DES-1 Run Selector & validation stage
+        self.run_selection_stage()
 
-        selection = self.run_selection_stage(
-            ticker_cache=ticker_cache,
-            direction=self.direction,
-            WalkForwardPlan=plan,
-            categorical_features=categorical_features,
-            model_params=model_params,
-        )
-        if selection is None:
+        # self.selection is set by `run_selection_stage` function, either by executing stage or from cloud data
+        if self.selection is None:
+            logger.error("Selector stage returned without data or invalid data")
             return False
+        # endregion c3
 
         # DES-1 walk-forward OOS folds stage
 
         # Generate frozen, expanding-fold predictions for downstream PPO training.
-        oosProbabilities = self.run_walk_forward_folds(
-            ticker_cache=ticker_cache,
-            direction=self.direction,
-            WalkForwardPlan=plan,
-            selected_iterations=selection.selected_iterations,
-            model_params=model_params,
-            categorical_features=categorical_features,
-        )
+        self.model_data, self.foldFitProbabilities = self.run_walk_forward_folds()
 
         # DES-1 Run Final Fit stage
 
-        finalFitReturn = self.run_final_fit(
-            ticker_cache=ticker_cache,
-            WalkForwardPlan=plan,
-            direction=self.direction,
-            categorical_features=categorical_features,
-            model_params=model_params,
-            selected_iterations=selection.selected_iterations,
-            selection=selection,
-        )
+        self.model_data, self.finalFitReturn = self.run_final_fit()
 
         # DES-1 Save OOS & Final Predictions
 
+        if not self.foldFitProbabilities or not self.finalFitReturn:
+            logger.error(
+                "Training artifacts missing, cannot be saved, make sure you downloaded the artifacts properly from cloud"
+            )
+            return False
+
         self.save_oos_n_final_predictions(
-            oosProbabilities=oosProbabilities, finalFitReturn=finalFitReturn
+            foldFitProbabilities=self.foldFitProbabilities,
+            finalFitProbabilities=self.finalFitReturn.predictionsData,
         )
+
+        # TODO mark training status as `FINISHED`
+        if not self.model_data:
+            logger.error(
+                "Unexpected error at the end of final training, missing training data"
+            )
+            return False
+
+        self.model_data.model_training_status = "FINISHED"
+        self.model_data = model_training_data_db.save(self.model_data)
 
         return True
 
     def run_selection_stage(
         self,
-        *,
-        ticker_cache: LightGBMTickerCacheMap,
-        direction: Direction,
-        WalkForwardPlan: WalkForwardPlan_t,
-        categorical_features: list[str],
-        model_params: dict[str, Any],
-    ) -> LightGBMSelectionResult | None:
+    ):
+        """Reuse a saved selector result or run and persist selection once."""
+        if not self.model_data:
+            logger.error("selection stage cannot proceed without model_data")
+            return self.model_data
+        # Saved selector data is the restart point for later LightGBM stages.
+        if (
+            self.model_data.active_stage != "selection"
+            or self.model_data.lgb_selection_stage_data is not None
+        ):
+            logger.info(
+                "Skipping LightGBM selection at stage %s; saved result present: %s",
+                self.model_data.active_stage,
+                self.model_data.lgb_selection_stage_data is not None,
+            )
+            if self.model_data.lgb_selection_stage_data:
+                self.selection = self.model_data.lgb_selection_stage_data
+            return self.model_data
+
+        # Run selection only when this model record has no completed selector output.
         selection = select_n_validate(
-            ticker_cache=ticker_cache,
-            direction=direction,
-            WalkForwardPlan=WalkForwardPlan,
-            categorical_features=categorical_features,
-            model_params=model_params,
+            ticker_cache=self.ticker_cache,
+            direction=self.direction,
+            WalkForwardPlan=self.walkForwardPlan,
+            categorical_features=self.categorical_features,
+            model_params=self.model_params,
         )
 
-        return selection
+        # Failed validation leaves the stage record untouched so selection can be retried.
+        if selection is None:
+            return None
+
+        # Persist selector values before downstream folds consume them.
+        self.selection = selection
+        self.model_data.lgb_selection_stage_data = selection
+        self.model_data = model_training_data_db.save(self.model_data)
+        return
 
     def run_walk_forward_folds(
         self,
-        *,
-        ticker_cache: LightGBMTickerCacheMap,
-        direction: Direction,
-        WalkForwardPlan: WalkForwardPlan_t,
-        selected_iterations: int,
-        categorical_features: list[str],
-        model_params: dict[str, Any],
-    ) -> predictionProbabilities_t:
+    ) -> tuple[
+        ModelTrainingDataSchema | None,
+        predictionProbabilities_t | None,
+    ]:
         # Generate frozen, expanding-fold predictions for downstream PPO training.
-        return run_walk_forward_folds(
-            ticker_cache=ticker_cache,
-            direction=direction,
-            WalkForwardPlan=WalkForwardPlan,
-            selected_iterations=selected_iterations,
-            model_params=model_params,
-            categorical_features=categorical_features,
+        if not self.model_data:
+            logger.error("fold_fit stage cannot proceed without model_data")
+            return self.model_data, None
+        if not self.selection:
+            logger.error("fold_fit stage cannot proceed without selection_stage_data")
+            return self.model_data, None
+        if (
+            self.model_data.active_stage != "fold-fit"
+            or self.model_data.lgb_fold_fit_stage_data is not None
+        ):
+            logger.info(
+                "Skipping LightGBM fold_fit at stage %s; saved result present: %s",
+                self.model_data.active_stage,
+                self.model_data.lgb_fold_fit_stage_data is not None,
+            )
+            # TODO download & return fold_fit OOS probabilities from cloud
+            return self.model_data, None
+
+        foldFitProbabilities = run_walk_forward_folds(
+            ticker_cache=self.ticker_cache,
+            direction=self.direction,
+            WalkForwardPlan=self.walkForwardPlan,
+            model_params=self.model_params,
+            categorical_features=self.categorical_features,
+            selected_iterations=self.selection.selected_iterations,
             save_predictions=False,
         )
+        self.foldFitProbabilities = foldFitProbabilities
+
+        return self.model_data, foldFitProbabilities
 
     def run_final_fit(
         self,
-        *,
-        ticker_cache: LightGBMTickerCacheMap,
-        direction: Direction,
-        WalkForwardPlan: WalkForwardPlan_t,
-        selected_iterations: int,
-        categorical_features: list[str],
-        selection: LightGBMSelectionResult,
-        model_params: dict[str, Any],
-    ):
-        return run_final_fit(
-            ticker_cache=ticker_cache,
-            WalkForwardPlan=WalkForwardPlan,
-            direction=direction,
-            categorical_features=categorical_features,
-            model_params=model_params,
-            selected_iterations=selected_iterations,
-            selection=selection,
+    ) -> tuple[
+        ModelTrainingDataSchema | None,
+        finalFitStageReturn_t | None,
+    ]:
+        if not self.model_data:
+            logger.error("final_fit stage cannot proceed without model_data")
+            return self.model_data, None
+        if not self.selection:
+            logger.error("final_fit stage cannot proceed without selection_stage_data")
+            return self.model_data, None
+        if (
+            self.model_data.active_stage != "final_fit"
+            or self.model_data.lgb_final_fit_stage_data is not None
+        ):
+            logger.info(
+                "Skipping LightGBM fold_fit at stage %s; saved result present: %s",
+                self.model_data.active_stage,
+                self.model_data.lgb_fold_fit_stage_data is not None,
+            )
+
+            # TODO download & return final_fit OOS probabilities from cloud
+            return self.model_data, None
+
+        finalFitReturn = run_final_fit(
+            ticker_cache=self.ticker_cache,
+            WalkForwardPlan=self.walkForwardPlan,
+            direction=self.direction,
+            categorical_features=self.categorical_features,
+            model_params=self.model_params,
+            selected_iterations=self.selection.selected_iterations,
+            selection=self.selection,
             save_predictions=False,
         )
+
+        return self.model_data, finalFitReturn
 
     def save_oos_n_final_predictions(
         self,
         *,
-        oosProbabilities: predictionProbabilities_t,
-        finalFitReturn: finalFitStageReturn_t,
+        foldFitProbabilities: predictionProbabilities_t,
+        finalFitProbabilities: predictionProbabilities_t,
     ):
         oos_prediction_path = write_oos_predictions(
             self.direction,
             "lgb",
-            oosProbabilities.metadata,
-            oosProbabilities.probabilities,
+            foldFitProbabilities.metadata,
+            foldFitProbabilities.probabilities,
             partition="oos",
         )
         logger.info(
@@ -212,8 +266,8 @@ class LGB_TrainingClass:
         final_prediction_path = write_oos_predictions(
             self.direction,
             "lgb",
-            finalFitReturn.predictionsData.metadata,
-            finalFitReturn.predictionsData.probabilities,
+            finalFitProbabilities.metadata,
+            finalFitProbabilities.probabilities,
             partition="final",
         )
         logger.info(

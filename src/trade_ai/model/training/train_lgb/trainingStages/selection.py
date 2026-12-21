@@ -1,7 +1,5 @@
 """LightGBM selector fitting and validation stage."""
 
-from dataclasses import dataclass
-
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
@@ -12,17 +10,7 @@ from trade_ai.logger import logger
 from ...training_types import WalkForwardPlan_t
 from ..dataBuilder.lgb_cache_provide import collect_lgb_partitions_from_cache
 from ..dataBuilder.lgb_data_loader import make_lgb_DataLoader
-from ..lgb_data_types import LightGBMTickerCacheMap
-
-
-@dataclass(frozen=True)
-class LightGBMSelectionResult:
-    """Return only the selector values used by later training stages."""
-
-    selected_iterations: int
-    train_multi_logloss: float | None
-    validation_multi_logloss: float
-    class_prior_validation_multi_logloss: float
+from ..lgb_data_types import LightGBMSelectionResult, LightGBMTickerCacheMap
 
 
 def select_n_validate(

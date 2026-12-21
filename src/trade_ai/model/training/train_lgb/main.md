@@ -45,11 +45,17 @@ checkpoint hash so PPO can reject stale forecasts.
 The long and short entry points accept an optional `ModelTrainingDataSchema`
 from the coordinator. When it is missing, `LGB_TrainingClass` creates a
 Firestore record for the matching model with `active_stage="selection"`; it
-then reads and logs that stage. Stage dispatch, stage updates, and completion
-status writes are not implemented yet. The current method returns `False`
-immediately after reading the stage, so the selector, OOS-fold, final-fit, and
-prediction-writing code below that point does not run. This trainer is not
-currently resumable or operational through the coordinator.
+then reads and logs that stage. `run_selection_stage()` only runs selection
+when the active stage is `selection` and no saved selector result exists. A
+successful result is stored in `lgb_selection_stage_data` and saved back to
+the model document before fold training. Later calls reuse the stored result,
+including when the active stage is already beyond selection. If selection
+fails its validation gate, no selector result is saved and the stage can be
+retried.
+
+Later-stage progress and model completion status are not persisted yet. This
+provides selector-stage recovery but does not resume an interrupted fold or
+final-fit stage.
 
 `RawDfCache` loads each local ticker CSV on first request, retains its private
 source DataFrame, and returns a deep copy to each consumer, including the plan
