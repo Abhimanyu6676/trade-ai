@@ -86,15 +86,15 @@ class LGB_TrainingClass:
         # endregion c2
 
         # region [c3]
-        # DES-3 Run Selector & validation stage
+        # DES: Run Selector & validation stage
         self.run_selection_stage()
 
-        # DES-3 walk-forward OOS folds stage
+        # DES: walk-forward OOS folds stage
 
         # Generate frozen, expanding-fold predictions for downstream PPO training.
         self.model_data, self.foldFitProbabilities = self.run_walk_forward_folds()
 
-        # DES-3 Run Final Fit stage
+        # DES: Run Final Fit stage
 
         self.model_data, self.finalFitReturn = self.run_final_fit()
         # endregion c3
@@ -128,9 +128,10 @@ class LGB_TrainingClass:
         self,
     ) -> ModelTrainingDataSchema | None:
         """Reuse a saved selector result or run and persist selection once."""
+
         if not self.model_data:
             logger.error("selection stage cannot proceed without model_data")
-            return self.model_data
+            return None
         # Saved selector data is the restart point for later LightGBM stages.
         if (
             self.model_data.active_stage != "selection"
@@ -161,6 +162,7 @@ class LGB_TrainingClass:
         # Persist selector values before downstream folds consume them.
         self.selection = selection
         self.model_data.lgb_selection_stage_data = selection
+        self.model_data.active_stage = "fold-fit"
         self.model_data = model_training_data_db.save(self.model_data)
         return self.model_data
 
@@ -173,10 +175,12 @@ class LGB_TrainingClass:
         # Generate frozen, expanding-fold predictions for downstream PPO training.
         if not self.model_data:
             logger.error("fold_fit stage cannot proceed without model_data")
-            return self.model_data, None
+            return None, None
+
         if not self.selection:
             logger.error("fold_fit stage cannot proceed without selection_stage_data")
             return self.model_data, None
+
         if (
             self.model_data.active_stage != "fold-fit"
             or self.model_data.lgb_fold_fit_stage_data is not None
@@ -198,7 +202,9 @@ class LGB_TrainingClass:
             selected_iterations=self.selection.selected_iterations,
             save_predictions=False,
         )
+
         self.foldFitProbabilities = foldFitProbabilities
+        # TODO save fold_fit probabilities to GCS storage and update the URI to model_data
 
         return self.model_data, foldFitProbabilities
 

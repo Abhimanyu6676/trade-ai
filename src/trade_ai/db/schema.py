@@ -4,8 +4,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from trade_ai.config.trading_config import Direction
+from trade_ai.model.training.rl.oos_data import PredictionPartition
 from trade_ai.model.training.train_lgb.lgb_data_types import LightGBMSelectionResult
-from trade_ai.model.training.training_types import predictionProbabilities_t
 
 from ..model.modelTypes import PREDICTION_MODELS
 
@@ -31,6 +31,15 @@ MODEL_family = Literal["gru", "lgb", "ppo"]
 MODEL_training_stage = Literal["selection", "fold-fit", "final_fit"]
 
 
+class model_file_N_probabilities(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    partition: PredictionPartition
+    metadata_uri: str
+    probabilities_uri: str
+    model_uri: str | None
+
+
 class ModelTrainingDataSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):
     model_config = ConfigDict(extra="forbid")
 
@@ -42,8 +51,8 @@ class ModelTrainingDataSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):
     model_training_status: TRAINING_status = "IN_PROGRESS"
     # Cache the selector's validated output in this model's Firestore document.
     lgb_selection_stage_data: LightGBMSelectionResult | None = None
-    lgb_fold_fit_stage_data: predictionProbabilities_t | None = None
-    lgb_final_fit_stage_data: predictionProbabilities_t | None = None
+    lgb_fold_fit_stage_data: model_file_N_probabilities | None = None
+    lgb_final_fit_stage_data: model_file_N_probabilities | None = None
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @model_validator(mode="after")

@@ -12,7 +12,7 @@ def _configure_credentials() -> None:
     if not cred_path.is_file():
         raise FileNotFoundError(f"Service account key not found at: {cred_path}")
 
-    # Sets it for firestore.Client(), storage.Client(), and pandas/gcsfs
+    # Sets it for firestore.Client() and storage.Client().
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(cred_path)
 
 

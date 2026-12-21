@@ -1,5 +1,12 @@
 To load your saved local model.pt into your GRU architecture, instantiate your GRU model class with the exact same hyperparameters used during training, load the state_dict via torch.load(..., weights_only=True), and call model.eval() before running inference.
 
+## Upload behavior
+
+`save_model()` delegates PyTorch serialization to `save_model_mid_training()`
+so both APIs produce the same checkpoint format. Local-file checkpoints and
+CSV uploads use 5 MiB resumable upload chunks; DataFrame CSVs are serialized in
+memory and sent through the configured `Bucket` client.
+
 ```python
 import io
 import torch
@@ -327,6 +334,11 @@ gcs.save_model_mid_training(
 )
 ```
 
+`extra_state` is kept in the checkpoint's existing top-level layout for
+compatibility with the restore examples below. Its keys must not be
+`state_dict`, `config`, `optimizer_state_dict`, or `epoch`; the uploader rejects
+those collisions rather than letting caller data replace checkpoint fields.
+
 1. Resuming Training from the GCS Checkpoint
 
 When restarting a training run (e.g., on Colab, Kaggle, or your VPS), fetch the checkpoint bytes, restore the model and optimizer states after moving the model to device, and start from epoch + 1:
@@ -531,6 +543,17 @@ class GCSStorageManager:
             if epoch is not None:
                 payload["epoch"] = epoch
             if extra_state is not None:
+                reserved_keys = {
+                    "state_dict",
+                    "config",
+                    "optimizer_state_dict",
+                    "epoch",
+                }
+                conflicting_keys = reserved_keys.intersection(extra_state)
+                if conflicting_keys:
+                    raise ValueError(
+                        f"extra_state contains reserved keys: {sorted(conflicting_keys)}"
+                    )
                 payload.update(copy.deepcopy(extra_state))
         else:
             payload = {

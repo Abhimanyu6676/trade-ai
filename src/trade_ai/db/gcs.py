@@ -7,9 +7,12 @@ from typing import Any
 
 import pandas as pd
 import torch
+from google.api_core.exceptions import NotFound
 from google.cloud.storage import Bucket
 
 from .firestore import bucket  # Adjust import path to match your module name
+
+GCS_UPLOAD_CHUNK_SIZE = 5 * 1024 * 1024
 
 
 class GCSStorageManager:
@@ -20,16 +23,35 @@ class GCSStorageManager:
         self._bucket_prefix = f"gs://{self.bucket.name}/"
 
     def _normalize_path(self, path_or_uri: str) -> str:
-        """Strips 'gs://<bucket-name>/' and leading '/' to return a clean blob path."""
+        """Return a bucket-relative object name from a path or GCS URI.
+
+        For a manager configured with bucket ``trade-ai-bucket``,
+        ``gs://trade-ai-bucket/models/long_lgb/v1/model.txt`` becomes
+        ``models/long_lgb/v1/model.txt``. A leading slash is also removed from
+        relative paths. URIs naming another bucket are rejected.
+        """
+        # Strip this manager's URI prefix so GCS receives only the object name.
         if path_or_uri.startswith(self._bucket_prefix):
             return path_or_uri[len(self._bucket_prefix) :].lstrip("/")
+
+        # Reject foreign GCS URIs instead of accidentally treating them as object names.
         if path_or_uri.startswith("gs://"):
             raise ValueError(
                 f"URI '{path_or_uri}' does not belong to bucket '{self.bucket.name}'"
             )
+
+        # Normalize leading slashes for callers that supply a bucket-relative path.
         return path_or_uri.lstrip("/")
 
     def _to_uri(self, path_or_uri: str) -> str:
+        """Return this bucket's canonical ``gs://`` URI for a path or same-bucket URI.
+
+        With bucket ``trade-ai-bucket``, either
+        ``models/long_lgb/v1/model.txt`` or
+        ``gs://trade-ai-bucket/models/long_lgb/v1/model.txt`` returns
+        ``gs://trade-ai-bucket/models/long_lgb/v1/model.txt``.
+        """
+        # Normalize first to prevent duplicate bucket prefixes and validate URI ownership.
         clean_path = self._normalize_path(path_or_uri)
         return f"{self._bucket_prefix}{clean_path}"
 
@@ -42,6 +64,8 @@ class GCSStorageManager:
 
         clean_path = self._normalize_path(blob_path)
         blob = self.bucket.blob(clean_path)
+        # Use resumable chunks for large local checkpoints and CSV files.
+        blob.chunk_size = GCS_UPLOAD_CHUNK_SIZE
         blob.upload_from_filename(str(path), content_type=content_type)
         return self._to_uri(clean_path)
 
@@ -52,30 +76,9 @@ class GCSStorageManager:
         blob_path: str,
         config: dict[str, Any] | None = None,
     ) -> str:
-        """Uploads a PyTorch model (optionally with config) or local .pt file to GCS."""
-        if isinstance(model_or_path, (str, Path)):
-            return self._upload_local_file(
-                model_or_path, blob_path, "application/octet-stream"
-            )
-
-        if isinstance(model_or_path, torch.nn.Module):
-            clean_path = self._normalize_path(blob_path)
-            payload = (
-                {"state_dict": model_or_path.state_dict(), "config": config}
-                if config is not None
-                else model_or_path.state_dict()
-            )
-            buffer = io.BytesIO()
-            torch.save(payload, buffer)
-            buffer.seek(0)
-            self.bucket.blob(clean_path).upload_from_file(
-                buffer, content_type="application/octet-stream"
-            )
-            return self._to_uri(clean_path)
-
-        raise TypeError(
-            f"Expected torch.nn.Module, str, or Path; got {type(model_or_path).__name__}"
-        )
+        """Upload a PyTorch model or file through the shared checkpoint serializer."""
+        # Reuse the mid-training method so model payload formats stay consistent.
+        return self.save_model_mid_training(model_or_path, blob_path, config=config)
 
     def save_model_mid_training(
         self,
@@ -86,7 +89,7 @@ class GCSStorageManager:
         epoch: int | None = None,
         extra_state: dict[str, Any] | None = None,
     ) -> str:
-        """Uploads a PyTorch model (optionally with config, optimizer, and epoch) to GCS."""
+        """Upload model and resume metadata without allowing reserved-key collisions."""
         if isinstance(model_or_path, (str, Path)):
             return self._upload_local_file(
                 model_or_path, blob_path, "application/octet-stream"
@@ -99,6 +102,21 @@ class GCSStorageManager:
             )
 
             if has_metadata:
+                # Keep checkpoint structure fields owned by this method from being replaced.
+                reserved_keys = {
+                    "state_dict",
+                    "config",
+                    "optimizer_state_dict",
+                    "epoch",
+                }
+                conflicting_keys = reserved_keys.intersection(extra_state or {})
+                if conflicting_keys:
+                    raise ValueError(
+                        "extra_state contains reserved checkpoint keys: "
+                        f"{sorted(conflicting_keys)}"
+                    )
+
+                # Preserve the existing flat extra-state layout after validating its keys.
                 payload: dict[str, Any] = {"state_dict": model_or_path.state_dict()}
                 if config is not None:
                     payload["config"] = config
@@ -114,9 +132,10 @@ class GCSStorageManager:
             buffer = io.BytesIO()
             torch.save(payload, buffer)
             buffer.seek(0)
-            self.bucket.blob(clean_path).upload_from_file(
-                buffer, content_type="application/octet-stream"
-            )
+            blob = self.bucket.blob(clean_path)
+            # Use the same resumable chunk size as local-file checkpoint uploads.
+            blob.chunk_size = GCS_UPLOAD_CHUNK_SIZE
+            blob.upload_from_file(buffer, content_type="application/octet-stream")
             return self._to_uri(clean_path)
 
         raise TypeError(
@@ -194,9 +213,19 @@ class GCSStorageManager:
             return self._upload_local_file(df_or_path, blob_path, "text/csv")
 
         if isinstance(df_or_path, pd.DataFrame):
-            uri = self._to_uri(blob_path)
-            df_or_path.to_csv(uri, index=index)
-            return uri
+            # Serialize locally so pandas never selects gcsfs or separate credentials.
+            csv_buffer = io.StringIO()
+            df_or_path.to_csv(csv_buffer, index=index)
+
+            # Upload through the already-authenticated bucket client used by other methods.
+            clean_path = self._normalize_path(blob_path)
+            blob = self.bucket.blob(clean_path)
+            # Large DataFrames also use resumable transfers instead of one-shot uploads.
+            blob.chunk_size = GCS_UPLOAD_CHUNK_SIZE
+            blob.upload_from_string(
+                csv_buffer.getvalue(), content_type="text/csv; charset=utf-8"
+            )
+            return self._to_uri(clean_path)
 
         raise TypeError(
             f"Expected pd.DataFrame, str, or Path; got {type(df_or_path).__name__}"
@@ -208,8 +237,12 @@ class GCSStorageManager:
         return blob.download_as_bytes()
 
     def load_csv(self, blob_path: str) -> pd.DataFrame:
-        """Reads a CSV directly from GCS into a pandas DataFrame."""
-        return pd.read_csv(self._to_uri(blob_path))
+        """Download CSV bytes with this bucket client, then parse them with pandas."""
+        # Use the manager's credentials for the download instead of pandas' GCS filesystem.
+        csv_bytes = self.get_csv_file(blob_path)
+
+        # Parse the downloaded bytes in memory without creating a temporary local file.
+        return pd.read_csv(io.BytesIO(csv_bytes))
 
     # --- JSON Files (.json) ---
     def save_json(
@@ -266,15 +299,22 @@ class GCSStorageManager:
         return [blob.name for blob in blobs if not blob.name.endswith("/")]
 
     def delete(self, blob_path: str, missing_ok: bool = True) -> bool:
-        """Deletes a single file from GCS. Returns True if deleted, False if missing."""
+        """Delete one object with a single GCS request.
+
+        Return ``False`` for a missing object when ``missing_ok`` is true; otherwise
+        raise ``FileNotFoundError`` with the object's canonical URI.
+        """
         clean_path = self._normalize_path(blob_path)
-        blob = self.bucket.blob(clean_path)
-        if not blob.exists():
+        try:
+            # Let the delete request report absence instead of checking existence first.
+            self.bucket.blob(clean_path).delete()
+            return True
+        except NotFound as error:
             if missing_ok:
                 return False
-            raise FileNotFoundError(f"GCS object not found: {self._to_uri(clean_path)}")
-        blob.delete()
-        return True
+            raise FileNotFoundError(
+                f"GCS object not found: {self._to_uri(clean_path)}"
+            ) from error
 
 
 # Shared singleton instance using your existing `bucket`

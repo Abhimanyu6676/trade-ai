@@ -11,10 +11,10 @@ import numpy as np
 import pandas as pd
 
 from trade_ai.config.trading_config import (
-    Direction,
-    ModelFamily,
     RL_OOS_DIR,
     SCHEMA_VERSION,
+    Direction,
+    ModelFamily,
     model_artifact_paths,
 )
 from trade_ai.model.features import FEATURE_SCHEMA_VERSION
@@ -74,15 +74,26 @@ def write_oos_predictions(
     probabilities: np.ndarray,
     partition: PredictionPartition = "oos",
 ) -> Path:
-    """Save chronological predictions and final-base-checkpoint provenance."""
+    """Persist one base model's OOS or final-holdout prediction stream.
+
+    Validate the probability rows and their metadata, normalize and sort the
+    output keys, then atomically replace the CSV and its schema manifest. The
+    manifest ties the stream to the current model checkpoint and schema
+    versions so downstream PPO training can reject stale predictions.
+    """
+    # Reject unsupported output kinds before resolving any artifacts or paths.
     if partition not in ("oos", "final"):
         raise ValueError(f"Unsupported prediction partition: {partition!r}")
+
+    # Require the trained checkpoint so the manifest can record its exact hash.
     checkpoint_path, _ = model_artifact_paths(direction, family)
     if not checkpoint_path.is_file():
         raise FileNotFoundError(
             f"Cannot save {direction} {family} OOS predictions without "
             f"checkpoint {checkpoint_path}"
         )
+
+    # Align one three-class probability vector with each metadata row.
     probs = np.asarray(probabilities, dtype=np.float64)
     if probs.ndim != 2 or probs.shape[1] != 3 or len(probs) != len(metadata):
         raise ValueError("Prediction probabilities must have shape (rows, 3)")
@@ -93,26 +104,34 @@ def write_oos_predictions(
         or not np.allclose(probs.sum(axis=1), 1.0, atol=1e-4)
     ):
         raise ValueError("Prediction probability rows must be finite and sum to 1")
+
+    # Keep the stable keys, market context, and training provenance used by PPO.
     missing = set((*KEY_COLUMNS, *MARKET_COLUMNS, *PROVENANCE_COLUMNS)).difference(
         metadata.columns
     )
     if missing:
         raise ValueError(f"OOS metadata is missing columns: {sorted(missing)}")
 
-    frame = metadata[
-        [*KEY_COLUMNS, *MARKET_COLUMNS, *PROVENANCE_COLUMNS]
-    ].copy().reset_index(drop=True)
+    # Normalize join keys, then attach probabilities in stop/timeout/target order.
+    frame = (
+        metadata[[*KEY_COLUMNS, *MARKET_COLUMNS, *PROVENANCE_COLUMNS]]
+        .copy()
+        .reset_index(drop=True)
+    )
     frame["timestamp"] = pd.to_datetime(frame["timestamp"]).astype(str)
     frame["ticker"] = frame["ticker"].astype(str).str.upper()
     for index, column in enumerate(PREDICTION_COLUMNS):
         frame[column] = probs[:, index]
     frame = frame.replace([np.inf, -np.inf], np.nan).dropna()
     frame = frame.sort_values(["ticker", "timestamp"], kind="stable")
+
+    # Reject empty or duplicate-key output before writing an ambiguous PPO stream.
     if frame.empty:
         raise ValueError("Prediction data is empty after removing invalid rows")
     if frame.duplicated(list(KEY_COLUMNS)).any():
         raise ValueError("Prediction rows contain duplicate ticker/timestamp keys")
 
+    # Replace the CSV atomically so PPO never reads a partially written stream.
     RL_OOS_DIR.mkdir(parents=True, exist_ok=True)
     path = oos_prediction_path(direction, family, partition)
     temp_path: str | None = None
@@ -127,6 +146,7 @@ def write_oos_predictions(
         if temp_path and os.path.exists(temp_path):
             os.unlink(temp_path)
 
+    # Store schema and checkpoint provenance beside the CSV for validation on load.
     _atomic_write_json(
         Path(f"{path}.schema.json"),
         {
@@ -137,7 +157,7 @@ def write_oos_predictions(
             "family": family,
             "partition": partition,
             "checkpoint_sha256": sha256_file(checkpoint_path),
-            "rows": int(len(frame)),
+            "rows": len(frame),
             "class_order": [-1, 0, 1],
         },
     )
@@ -171,9 +191,7 @@ def _read_valid_predictions(
         "partition": partition,
         "checkpoint_sha256": sha256_file(checkpoint_path),
     }
-    mismatches = [
-        key for key, value in expected.items() if manifest.get(key) != value
-    ]
+    mismatches = [key for key, value in expected.items() if manifest.get(key) != value]
     if mismatches:
         raise RuntimeError(
             f"Stale {direction} {family} {partition} predictions "
@@ -201,9 +219,7 @@ def _read_valid_predictions(
         valid_fold_ids = frame["fold_id"].astype(str).eq("final_holdout")
     if not valid_fold_ids.all():
         raise RuntimeError(f"{path} contains invalid fold identifiers")
-    training_cutoffs = pd.to_datetime(
-        frame["model_training_cutoff"], errors="coerce"
-    )
+    training_cutoffs = pd.to_datetime(frame["model_training_cutoff"], errors="coerce")
     prediction_dates = frame["timestamp"].dt.strftime("%Y-%m-%d")
     cutoff_dates = training_cutoffs.dt.strftime("%Y-%m-%d")
     if training_cutoffs.isna().any() or (prediction_dates < cutoff_dates).any():
@@ -228,12 +244,17 @@ def _load_combined_predictions(partition: PredictionPartition) -> pd.DataFrame:
     ]
     direction, family, combined = streams[0]
     combined = combined.rename(
-        columns={column: f"{direction}_{family}_{column}" for column in PREDICTION_COLUMNS}
+        columns={
+            column: f"{direction}_{family}_{column}" for column in PREDICTION_COLUMNS
+        }
     )
     for direction, family, frame in streams[1:]:
         suffix = f"_{direction}_{family}"
         frame = frame.rename(
-            columns={column: f"{direction}_{family}_{column}" for column in PREDICTION_COLUMNS}
+            columns={
+                column: f"{direction}_{family}_{column}"
+                for column in PREDICTION_COLUMNS
+            }
         )
         combined = combined.merge(
             frame[
