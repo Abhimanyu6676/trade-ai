@@ -85,23 +85,19 @@ class LGB_TrainingClass:
         logger.info(f"model training stage ************ {stage}")
         # endregion c2
 
-        # region [c3] DES-1 Run Selector & validation stage
+        # region [c3]
+        # DES-3 Run Selector & validation stage
         self.run_selection_stage()
 
-        # self.selection is set by `run_selection_stage` function, either by executing stage or from cloud data
-        if self.selection is None:
-            logger.error("Selector stage returned without data or invalid data")
-            return False
-        # endregion c3
-
-        # DES-1 walk-forward OOS folds stage
+        # DES-3 walk-forward OOS folds stage
 
         # Generate frozen, expanding-fold predictions for downstream PPO training.
         self.model_data, self.foldFitProbabilities = self.run_walk_forward_folds()
 
-        # DES-1 Run Final Fit stage
+        # DES-3 Run Final Fit stage
 
         self.model_data, self.finalFitReturn = self.run_final_fit()
+        # endregion c3
 
         # DES-1 Save OOS & Final Predictions
 
@@ -130,7 +126,7 @@ class LGB_TrainingClass:
 
     def run_selection_stage(
         self,
-    ):
+    ) -> ModelTrainingDataSchema | None:
         """Reuse a saved selector result or run and persist selection once."""
         if not self.model_data:
             logger.error("selection stage cannot proceed without model_data")
@@ -166,7 +162,7 @@ class LGB_TrainingClass:
         self.selection = selection
         self.model_data.lgb_selection_stage_data = selection
         self.model_data = model_training_data_db.save(self.model_data)
-        return
+        return self.model_data
 
     def run_walk_forward_folds(
         self,
