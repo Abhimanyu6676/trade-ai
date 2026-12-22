@@ -11,7 +11,7 @@ from trade_ai.model.training.training_types import (
     predictionProbabilities_t,
 )
 
-from ...rl.oos_data import write_oos_predictions
+from ...rl.oos_data import merge_oos_predictions, write_oos_predictions
 from ..dataBuilder.lgb_cache_provide import collect_lgb_partitions_from_cache
 from ..dataBuilder.lgb_data_loader import make_lgb_DataLoader
 from ..lgb_data_types import LightGBMTickerCacheMap
@@ -109,10 +109,11 @@ def run_walk_forward_folds(
 
     if save_predictions:
         oos_prediction_path = write_oos_predictions(
-            direction,
-            "lgb",
-            oos_prediction_metadata,
-            oos_prediction_probabilities,
+            direction=direction,
+            family="lgb",
+            mergedFrame=merge_oos_predictions(
+                oos_prediction_metadata, oos_prediction_probabilities
+            ),
             partition="oos",
         )
         logger.info(

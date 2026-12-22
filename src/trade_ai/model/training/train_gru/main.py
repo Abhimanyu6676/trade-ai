@@ -10,7 +10,7 @@ from trade_ai.config.trading_config import (
 from trade_ai.logger import logger
 
 from ...features import GRU_MODEL_INPUT_COLUMNS
-from ..rl.oos_data import write_oos_predictions
+from ..rl.oos_data import merge_oos_predictions, write_oos_predictions
 from ..trainingDataUtility.walkForwardPlanClass import (
     WalkForwardPlanCache,
 )
@@ -115,11 +115,12 @@ def train_gru_model(
     # DES-1 Save OOS & Final Predictions
 
     oos_prediction_path = write_oos_predictions(
-        direction,
-        "gru",
-        oosProbabilities.metadata,
-        oosProbabilities.probabilities,
+        direction=direction,
+        family="gru",
         partition="oos",
+        mergedFrame=merge_oos_predictions(
+            oosProbabilities.metadata, oosProbabilities.probabilities
+        ),
     )
     logger.info(
         "Saved %s GRU oos prediction streams at path: %s",
@@ -128,11 +129,13 @@ def train_gru_model(
     )
 
     final_prediction_path = write_oos_predictions(
-        direction,
-        "gru",
-        finalFitReturn.predictionsData.metadata,
-        finalFitReturn.predictionsData.probabilities,
+        direction=direction,
+        family="gru",
         partition="final",
+        mergedFrame=merge_oos_predictions(
+            finalFitReturn.predictionsData.metadata,
+            finalFitReturn.predictionsData.probabilities,
+        ),
     )
     logger.info(
         "Saved %s GRU final-fit prediction streams at path: %s",

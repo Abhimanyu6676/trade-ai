@@ -8,8 +8,8 @@ from .schema import ActiveTrainingSessionVersionSchema, TrainingSessionDataSchem
 
 
 class _trainingStateStore:
-    _activeTrainingSessionVersion: ActiveTrainingSessionVersionSchema | None = None
-    _activeTrainingSessionVersion_status: ConnectionStatus = ConnectionStatus()
+    _activeTrainingVersion: ActiveTrainingSessionVersionSchema | None = None
+    _activeTrainingVersion_status: ConnectionStatus = ConnectionStatus()
     _activeTrainingSessionData: TrainingSessionDataSchema | None = None
     _activeTrainingSessionData_status: bool = False
 
@@ -17,46 +17,40 @@ class _trainingStateStore:
         self._load_state()
 
     def _load_active_training_version(self):
-        self._activeTrainingSessionVersion_status = (
-            active_training_version_db.check_connection_and_state(
-                "ACTIVE_TRAINING_SESSION"
-            )
+        self._activeTrainingVersion_status = (
+            active_training_version_db.check_connection_and_state()
         )
-        logger.info(
-            f"ACTIVE_TRAINING_SESSION DB status = {self._activeTrainingSessionVersion_status}"
-        )
+        logger.info(f"ACTIVE_TRAINING DB status = {self._activeTrainingVersion_status}")
 
-        if not self._activeTrainingSessionVersion_status.connected:
+        if not self._activeTrainingVersion_status.connected:
             logger.error("Firestore DB is not connected, cannot proceed without DB")
             raise RuntimeError(
                 "Firestore DB is not connected, cannot proceed without DB"
             )
 
-        if not self._activeTrainingSessionVersion_status.state_loaded:
+        if not self._activeTrainingVersion_status.state_loaded:
             logger.info("activeTrainingSessionVersion doesn't exists")
             return
 
-        self._activeTrainingSessionVersion = active_training_version_db.get()
+        self._activeTrainingVersion = active_training_version_db.get()
 
-        if not self._activeTrainingSessionVersion:
+        if not self._activeTrainingVersion:
             logger.error("activeTrainingSessionVersion exists but couldn't load")
             raise RuntimeError("activeTrainingSessionVersion exists but couldn't load")
 
-        logger.info(
-            f"activeTrainingSessionVersion :: {self._activeTrainingSessionVersion}"
-        )
+        logger.info(f"activeTrainingSessionVersion :: {self._activeTrainingVersion}")
 
-        if not self._activeTrainingSessionVersion_status.state_loaded:
-            self._activeTrainingSessionVersion_status.state_loaded = True
+        if not self._activeTrainingVersion_status.state_loaded:
+            self._activeTrainingVersion_status.state_loaded = True
 
     def load_active_training_data(self):
         logger.info("loading activeTrainingSessionData doc")
 
-        if not self._activeTrainingSessionVersion:
+        if not self._activeTrainingVersion:
             return
 
         tempActiveTrainingSessionData = training_session_data_db.get(
-            self._activeTrainingSessionVersion.ACTIVE_UNIQUE_VERSION
+            self._activeTrainingVersion.ACTIVE_UNIQUE_VERSION
         )
 
         if tempActiveTrainingSessionData:
@@ -80,15 +74,15 @@ class _trainingStateStore:
             )
         )
         if temp:
-            self._activeTrainingSessionVersion = temp
-            if not self._activeTrainingSessionVersion_status.state_loaded:
-                self._activeTrainingSessionVersion_status.state_loaded = True
+            self._activeTrainingVersion = temp
+            if not self._activeTrainingVersion_status.state_loaded:
+                self._activeTrainingVersion_status.state_loaded = True
             return deepcopy(temp)
         return None
 
     def getActiveTrainingVersion(self) -> ActiveTrainingSessionVersionSchema | None:
-        if self._activeTrainingSessionVersion:
-            return deepcopy(self._activeTrainingSessionVersion)
+        if self._activeTrainingVersion:
+            return deepcopy(self._activeTrainingVersion)
         return None
 
     def createActiveTrainingData(
@@ -120,7 +114,7 @@ class _trainingStateStore:
 
     def status(self) -> ConnectionStatus:
         """Return a detached copy of the status."""
-        return deepcopy(self._activeTrainingSessionVersion_status)
+        return deepcopy(self._activeTrainingVersion_status)
 
     def save_state(self):
         logger.info("")

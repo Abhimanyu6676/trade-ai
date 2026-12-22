@@ -88,10 +88,11 @@ document is not advanced automatically when local versions change. See the
 [Firestore notes](../../db/firestore.md) for the document layout and current
 implementation boundary.
 
-The LightGBM trainer saves a successful selector result in its model document
-before fold training and reuses it on later calls. Later-stage progress and
-completion status are not persisted yet, so this supports recovery after
-selection but does not resume an interrupted fold or final fit. The documented
+The LightGBM trainer saves successful selector output, merged fold predictions,
+final-holdout predictions, and the final Booster in GCS, then records completed
+stage data in its model document. Later calls restore saved fold or final-fit
+outputs when those stages are already recorded. This supports recovery between
+completed stages, but does not resume an interrupted fold or final fit. The documented
 `train_master/main.py` entry point also does not parse or pass a resume option,
 although the sequential-runner module has a direct `--resume` path. See the
 [LightGBM notes](train_lgb/main.md) for the selector cache behavior.

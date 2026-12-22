@@ -120,14 +120,16 @@ class TrainingRunner:
         has_base_models = bool(command.long_models or command.short_models)
         has_training_stages = has_base_models or command.train_meta_agent
 
-        # Finish download-only requests immediately, and reject commands with no selected work.
+        # region[c1] DES: Finish download-only requests immediately, and reject commands with no selected work.
         if not has_training_stages:
             return self._download_data() if command.download_data else False
 
         # Do not invoke the timed downloader stage unless the user requested it.
         if command.download_data:
             self._download_data()
+        # endregion
 
+        # region[c2] DES: check active training version/data and match versions
         activeTrainingSessionVersion, activeTrainingSessionData = (
             initiate_n_fetch_store()
         )
@@ -159,7 +161,9 @@ class TrainingRunner:
                 model_data = model_training_data_db.get(
                     doc_id=f"{activeTrainingSessionVersion.ACTIVE_UNIQUE_VERSION}_{model_name}"
                 )
-                logger.info(f"model_data == {model_data}")
+                logger.info(
+                    f"model_data == {model_data.model_dump_json(indent=2) if model_data else None}"
+                )
                 if not model_data:
                     can_train = True
                 elif model_data.model_training_status == "IN_PROGRESS":

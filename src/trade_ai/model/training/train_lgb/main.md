@@ -34,6 +34,8 @@ rules.
    the final model with the selected boosting count, writes its schema sidecar,
    and returns final-holdout predictions. The main trainer then writes both OOS
    and final-holdout streams, so their manifests record the new checkpoint hash.
+   It also stores the final Booster and probabilities in cloud storage for
+   recovery when the final-fit stage is already complete.
 
 The checkpoint records the ordered
 [`LGB_MODEL_INPUT_COLUMNS`](../../features.py) schema and class mapping

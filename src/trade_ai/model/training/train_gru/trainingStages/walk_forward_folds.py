@@ -11,7 +11,7 @@ from trade_ai.model.training.training_types import (
     predictionProbabilities_t,
 )
 
-from ...rl.oos_data import write_oos_predictions
+from ...rl.oos_data import merge_oos_predictions, write_oos_predictions
 from ..dataBuilder.gru_cache_provider import collect_gru_partitions_from_cache
 from ..dataBuilder.gru_data_loader import make_gru_DataLoader
 from ..epoch_utils import fit_gru_fixed_epochs
@@ -131,11 +131,12 @@ def run_walk_forward_folds(
 
     if save_predictions:
         oos_prediction_path = write_oos_predictions(
-            direction,
-            "gru",
-            oos_prediction_metadata,
-            oos_prediction_probabilities,
+            direction=direction,
+            family="gru",
             partition="oos",
+            mergedFrame=merge_oos_predictions(
+                oos_prediction_metadata, oos_prediction_probabilities
+            ),
         )
         logger.info(
             "Saved %s GRU oos prediction streams at path: %s",

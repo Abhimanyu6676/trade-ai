@@ -13,7 +13,7 @@ from trade_ai.logger import logger
 from trade_ai.model.features import FEATURE_SCHEMA_VERSION, LGB_MODEL_INPUT_COLUMNS
 
 from ...labeling import LABEL_SCHEMA_VERSION
-from ...rl.oos_data import sha256_file, write_oos_predictions
+from ...rl.oos_data import merge_oos_predictions, sha256_file, write_oos_predictions
 from ...training_types import WalkForwardPlan_t, predictionProbabilities_t
 from ...util import atomic_write_json
 from ..dataBuilder.lgb_cache_provide import collect_lgb_partitions_from_cache
@@ -78,10 +78,9 @@ def run_final_fit(
 
     if save_predictions:
         final_prediction_path = write_oos_predictions(
-            direction,
-            "lgb",
-            holdout_metadata,
-            holdout_probabilities,
+            direction=direction,
+            family="lgb",
+            mergedFrame=merge_oos_predictions(holdout_metadata, holdout_probabilities),
             partition="final",
         )
         logger.info(

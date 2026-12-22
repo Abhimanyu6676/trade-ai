@@ -21,6 +21,7 @@ class FirestoreCollection[T: BaseModel]:
         self.schema = schema
         self.id_field = id_field
         self.collection = db.collection(collection_name)
+        self.data: T | None = None
 
     # Creates the document, Fails atomically with AlreadyExists (409)
     def _create(self, doc_id: str, data: dict | T) -> T:
@@ -138,31 +139,24 @@ class FirestoreSingleton[T: BaseModel]:
         self.doc_ref.update(partial_data)
         return validated
 
-    def get(self) -> T | None:
+    def get(self, *, timeout: float = 5.0) -> T | None:
         """Fetches the singleton document."""
-        snap = self.doc_ref.get()
+        snap = self.doc_ref.get(timeout=timeout)
         if not snap.exists:
             return None
         return self.schema.model_validate(snap.to_dict())
 
-    def check_connection_and_state(
-        self, expected_doc_id: str | None = None, timeout: float = 5.0
-    ) -> ConnectionStatus:
+    def check_connection_and_state(self, timeout: float = 5.0) -> ConnectionStatus:
         """
         Verifies live network/auth connectivity to Firestore and checks if state is loaded.
         """
         status: ConnectionStatus = ConnectionStatus()
         try:
-            # 1. Force a lightweight network call (limit(1) minimizes read billing)
-            docs = list(self._collection.limit(1).stream(timeout=timeout))
+            # 1. Fetch the configured singleton document to verify Firestore connectivity.
+            doc = self.doc_ref.get(timeout=timeout)
             status.connected = True
-
-            # 2. Check if state is loaded (either specific doc ID or any doc in collection)
-            if expected_doc_id:
-                doc = self.doc_ref.get(timeout=timeout)
-                status.state_loaded = doc.exists
-            else:
-                status.state_loaded = len(docs) > 0
+            # 2. State is loaded when the fixed singleton document exists.
+            status.state_loaded = doc.exists
 
         except GoogleAPIError as e:
             status.error = f"GCP API Error: {e}"

@@ -36,7 +36,7 @@ Training records use the `TRADE_AI_TRAINING` collection:
 
 The supported model order is `long_lgb`, `long_gru`, `short_lgb`, `short_gru`,
 then `meta_ensemble`. Per-model training stages are `selection`, `fold-fit`,
-and `final_fit`. Session and model status values are `IN_PROGRESS` and
+and `final-fit`. Session and model status values are `IN_PROGRESS` and
 `FINISHED`.
 
 ## Startup and version checks
@@ -62,10 +62,11 @@ not complete. The documented coordinator entry point,
 [`train_master/main.py`](../model/training/train_master/main.py), does not
 parse or pass a resume option. The direct sequential-runner module does parse
 `--resume`, but it is not the entry point used by the training guide. The
-LightGBM trainer creates a missing model record and persists a successful
-selection result before downstream fold training. Later calls reuse that
-result when it is present or the active stage has moved past `selection`.
-LightGBM does not yet persist later-stage progress or completion status. The
-GRU wrappers accept the common model-data argument through the coordinator but
-do not yet use it to persist progress. Treat this as selector-stage recovery,
-not a complete checkpoint-resume mechanism.
+LightGBM trainer creates a missing model record and persists successful
+selection output, merged fold predictions, final-holdout predictions, and the
+final Booster in GCS. Later calls restore saved fold or final-fit outputs when
+those stages are already recorded. The coordinator persists the LightGBM
+model's `FINISHED` status after prediction streams are written. The GRU
+wrappers accept the common model-data argument through the coordinator but do
+not yet use it to persist progress. The documented coordinator entry point
+still does not pass a resume option.

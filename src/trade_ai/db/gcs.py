@@ -5,10 +5,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import lightgbm as lgb
 import pandas as pd
 import torch
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import Conflict, NotFound
 from google.cloud.storage import Bucket
+
+from trade_ai.logger import logger
 
 from .firestore import bucket  # Adjust import path to match your module name
 
@@ -21,6 +24,28 @@ class GCSStorageManager:
     def __init__(self, bucket: Bucket):
         self.bucket = bucket
         self._bucket_prefix = f"gs://{self.bucket.name}/"
+        bucket.storage_class = "STANDARD"
+        bucket.iam_configuration.uniform_bucket_level_access_enabled = True
+        bucket.iam_configuration.public_access_prevention = "enforced"
+        bucket.soft_delete_policy.retention_duration_seconds = 0  # Disable Soft Delete
+
+        try:
+            self.bucket.create(location="asia-south1")
+            logger.info(
+                f"Created gs://{self.bucket.name} in {self.bucket.location} "
+                f"(soft delete: {self.bucket.soft_delete_policy.retention_duration_seconds}s)"
+            )
+
+        except Conflict:
+            logger.info(
+                f"Bucket gs://{self.bucket.name} already exists (or name is taken globally)."
+            )
+            if self.bucket.soft_delete_policy.retention_duration_seconds != 0:
+                self.bucket.soft_delete_policy.retention_duration_seconds = 0
+                self.bucket.patch()
+                logger.info(
+                    f"Disabled soft delete on existing bucket gs://{self.bucket.name}."
+                )
 
     def _normalize_path(self, path_or_uri: str) -> str:
         """Return a bucket-relative object name from a path or GCS URI.
@@ -175,6 +200,20 @@ class GCSStorageManager:
 
         return self._to_uri(clean_path)
 
+    def save_booster(self, *, model: lgb.Booster, blob_path: str) -> str:
+        """Save a native LightGBM Booster to GCS and return its canonical URI."""
+        # Store LightGBM's native text representation so it can be restored directly as a Booster.
+        clean_path = self._normalize_path(blob_path)
+        blob = self.bucket.blob(clean_path)
+        blob.upload_from_string(model.model_to_string(), content_type="text/plain")
+        return self._to_uri(clean_path)
+
+    def load_booster(self, *, blob_path: str) -> lgb.Booster:
+        """Load a native LightGBM Booster from a GCS object path or URI."""
+        # Rebuild the Booster from native text bytes without using a temporary local file.
+        model_bytes = self.get_model_file(blob_path)
+        return lgb.Booster(model_str=model_bytes.decode("utf-8"))
+
     # --- PPO / Stable-Baselines3 Models (.zip) ---
     def save_ppo_model(self, model_or_path: Any, blob_path: str) -> str:
         """Uploads a Stable-Baselines3 PPO model or existing local .zip file to GCS."""
@@ -204,6 +243,7 @@ class GCSStorageManager:
     # --- CSV Files (.csv) ---
     def save_csv(
         self,
+        *,
         df_or_path: pd.DataFrame | str | Path,
         blob_path: str,
         index: bool = False,

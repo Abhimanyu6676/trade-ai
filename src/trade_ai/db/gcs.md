@@ -2,6 +2,11 @@ To load your saved local model.pt into your GRU architecture, instantiate your G
 
 ## Upload behavior
 
+`GCSStorageManager` configures the bucket for standard storage, uniform
+bucket-level access, enforced public access prevention, and zero-second soft
+delete retention. It attempts to create a missing bucket in `asia-south1`;
+initialization therefore requires the relevant bucket-management permissions.
+
 `save_model()` delegates PyTorch serialization to `save_model_mid_training()`
 so both APIs produce the same checkpoint format. Local-file checkpoints and
 CSV uploads use 5 MiB resumable upload chunks; DataFrame CSVs are serialized in
@@ -68,6 +73,11 @@ from gcs import gcs
 
 # 1. Save LightGBM (.txt native string or .pkl sklearn model)
 lgb_uri = gcs.save_lgb_model(lgb_model, "models/long_lgb/v1/model.txt")
+# Save and load the Booster inside the sklearn-style model without handling serialized bytes.
+booster_uri = gcs.save_booster(
+    model=lgb_model.booster_, blob_path="models/long_lgb/v1/booster.txt"
+)
+booster = gcs.load_booster(blob_path=booster_uri)
 # Or from an existing local file:
 lgb_uri = gcs.save_lgb_model("artifacts/long_lgb.pkl", "models/long_lgb/v1/model.pkl")
 

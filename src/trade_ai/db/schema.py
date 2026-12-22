@@ -28,16 +28,20 @@ class ActiveTrainingSessionVersionSchema(BaseModel):
 
 
 MODEL_family = Literal["gru", "lgb", "ppo"]
-MODEL_training_stage = Literal["selection", "fold-fit", "final_fit"]
+MODEL_training_stage = Literal["selection", "fold-fit", "final-fit"]
+MODEL_training_stage_order: tuple[MODEL_training_stage, ...] = (
+    "selection",
+    "fold-fit",
+    "final-fit",
+)
 
 
 class model_file_N_probabilities(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     partition: PredictionPartition
-    metadata_uri: str
-    probabilities_uri: str
-    model_uri: str | None
+    merged_probabilities_uri: str
+    model_uri: str | None = None
 
 
 class ModelTrainingDataSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):

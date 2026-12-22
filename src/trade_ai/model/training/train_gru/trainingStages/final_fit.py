@@ -16,7 +16,7 @@ from trade_ai.model.training.training_types import (
 
 from ....features import FEATURE_SCHEMA_VERSION
 from ...labeling import LABEL_SCHEMA_VERSION
-from ...rl.oos_data import write_oos_predictions
+from ...rl.oos_data import merge_oos_predictions, write_oos_predictions
 from ..dataBuilder.gru_cache_provider import collect_gru_partitions_from_cache
 from ..dataBuilder.gru_data_loader import make_gru_DataLoader
 from ..epoch_utils import fit_gru_fixed_epochs
@@ -95,11 +95,10 @@ def run_final_fit(
 
     if save_predictions:
         final_prediction_path = write_oos_predictions(
-            direction,
-            "gru",
-            final_metadata,
-            final_probabilities,
+            direction=direction,
+            family="gru",
             partition="final",
+            mergedFrame=merge_oos_predictions(final_metadata, final_probabilities),
         )
         logger.info(
             "Saved %s GRU final-fit prediction streams at path: %s",

@@ -5,12 +5,11 @@ from .firestore_collection_builder import (
 )
 from .schema import (
     ActiveTrainingSessionVersionSchema,
-    MODEL_training_stage,
+    MODEL_training_stage_order,
     ModelTrainingDataSchema,
     TrainingSessionDataSchema,
 )
 
-STAGE_ORDER: tuple[MODEL_training_stage, ...] = ("selection", "fold-fit", "final_fit")
 SESSION_training_models_order: tuple[PREDICTION_MODELS, ...] = (
     "long_lgb",
     "long_gru",
@@ -40,5 +39,5 @@ model_training_data_db = advanceStageWrapper(
     schema=ModelTrainingDataSchema,
     id_field="MODEL_UNIQUE_VERSION",
     stage_field="active_stage",
-    stage_order=STAGE_ORDER,
+    stage_order=MODEL_training_stage_order,
 )

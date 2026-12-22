@@ -1,21 +1,24 @@
+import lightgbm as lgb
+import pandas as pd
+
 from trade_ai.config.trading_config import (
     SCHEMA_VERSION,
     Direction,
 )
+from trade_ai.db.gcs import gcs
 from trade_ai.db.main import model_training_data_db
-from trade_ai.db.schema import ModelTrainingDataSchema
+from trade_ai.db.schema import ModelTrainingDataSchema, model_file_N_probabilities
 from trade_ai.logger import logger
 from trade_ai.model.stock_metadata import METADATA_FEATURE_COLUMNS
 
 from ...features import FEATURE_SCHEMA_VERSION
 from ..labeling import LABEL_SCHEMA_VERSION
-from ..rl.oos_data import write_oos_predictions
-from ..training_types import predictionProbabilities_t
+from ..rl.oos_data import merge_oos_predictions, write_oos_predictions
 from ..trainingDataUtility.walkForwardPlanClass import WalkForwardPlanCache
 from .dataBuilder.lgb_cache_provide import (
     preload_lgb_ticker_cache,
 )
-from .trainingStages.final_fit import finalFitStageReturn_t, run_final_fit
+from .trainingStages.final_fit import run_final_fit
 from .trainingStages.selection import select_n_validate
 from .trainingStages.walk_forward_folds import run_walk_forward_folds
 
@@ -31,8 +34,11 @@ class LGB_TrainingClass:
     def train(self, *, model_data: ModelTrainingDataSchema | None = None) -> bool:
         """Train, validate, and save this direction's LightGBM model."""
 
-        logger.info("Initializing %s LightGBM training pipeline.", self.direction)
-        logger.info(f"model_data --, {model_data}")
+        logger.highlight("Initializing %s LightGBM training pipeline.", self.direction)
+
+        logger.info(
+            f"model_data :, {model_data.model_dump_json(indent=2) if model_data else None}"
+        )
 
         # region [c1] DES: prepare WalkForwardPlan, ticker_cache, model_params and other required data
         self.walkForwardPlan = WalkForwardPlanCache.plan
@@ -86,33 +92,32 @@ class LGB_TrainingClass:
         # endregion c2
 
         # region [c3]
-        # DES: Run Selector & validation stage
         self.run_selection_stage()
 
-        # DES: walk-forward OOS folds stage
+        self.run_walk_forward_folds()
 
-        # Generate frozen, expanding-fold predictions for downstream PPO training.
-        self.model_data, self.foldFitProbabilities = self.run_walk_forward_folds()
-
-        # DES: Run Final Fit stage
-
-        self.model_data, self.finalFitReturn = self.run_final_fit()
+        self.run_final_fit()
         # endregion c3
 
-        # DES-1 Save OOS & Final Predictions
+        # region [c4] DES-1 Save OOS & Final Predictions
 
-        if not self.foldFitProbabilities or not self.finalFitReturn:
+        if (
+            self.foldFitProbabilitiesMergedDf is None
+            or self.foldFitProbabilitiesMergedDf.empty
+            or self.finalFitReturn is None
+            or self.finalFitProbabilitiesMergedDf is None
+            or self.finalFitProbabilitiesMergedDf.empty
+        ):
             logger.error(
                 "Training artifacts missing, cannot be saved, make sure you downloaded the artifacts properly from cloud"
             )
             return False
 
         self.save_oos_n_final_predictions(
-            foldFitProbabilities=self.foldFitProbabilities,
-            finalFitProbabilities=self.finalFitReturn.predictionsData,
+            foldFitProbabilitiesMergedDf=self.foldFitProbabilitiesMergedDf,
+            finalFitProbabilitiesMergedDf=self.finalFitProbabilitiesMergedDf,
         )
 
-        # TODO mark training status as `FINISHED`
         if not self.model_data:
             logger.error(
                 "Unexpected error at the end of final training, missing training data"
@@ -122,8 +127,16 @@ class LGB_TrainingClass:
         self.model_data.model_training_status = "FINISHED"
         self.model_data = model_training_data_db.save(self.model_data)
 
-        return True
+        if not self.model_data or self.model_data.model_training_status != "FINISHED":
+            logger.error(
+                "Unexpected error while updating model_data as 'FINISHED', missing training data"
+            )
+            return False
+        else:
+            return True
+        # endregion [4]
 
+    # region [c5] DES: run_selection_stage
     def run_selection_stage(
         self,
     ) -> ModelTrainingDataSchema | None:
@@ -166,11 +179,14 @@ class LGB_TrainingClass:
         self.model_data = model_training_data_db.save(self.model_data)
         return self.model_data
 
+    # endregion [c5]
+
+    # region [c6] DES: run_walk_forward_folds
     def run_walk_forward_folds(
         self,
     ) -> tuple[
         ModelTrainingDataSchema | None,
-        predictionProbabilities_t | None,
+        pd.DataFrame | None,
     ]:
         # Generate frozen, expanding-fold predictions for downstream PPO training.
         if not self.model_data:
@@ -181,6 +197,10 @@ class LGB_TrainingClass:
             logger.error("fold_fit stage cannot proceed without selection_stage_data")
             return self.model_data, None
 
+        fold_fit_df_blob_path = (
+            f"{self.model_data.MODEL_UNIQUE_VERSION}/fold_fit_oos_predictions.csv"
+        )
+
         if (
             self.model_data.active_stage != "fold-fit"
             or self.model_data.lgb_fold_fit_stage_data is not None
@@ -190,10 +210,10 @@ class LGB_TrainingClass:
                 self.model_data.active_stage,
                 self.model_data.lgb_fold_fit_stage_data is not None,
             )
-            # TODO download & return fold_fit OOS probabilities from cloud
-            return self.model_data, None
+            self.foldFitProbabilitiesMergedDf = gcs.load_csv(fold_fit_df_blob_path)
+            return self.model_data, self.foldFitProbabilitiesMergedDf
 
-        foldFitProbabilities = run_walk_forward_folds(
+        self.foldFitProbabilities = run_walk_forward_folds(
             ticker_cache=self.ticker_cache,
             direction=self.direction,
             WalkForwardPlan=self.walkForwardPlan,
@@ -203,37 +223,60 @@ class LGB_TrainingClass:
             save_predictions=False,
         )
 
-        self.foldFitProbabilities = foldFitProbabilities
-        # TODO save fold_fit probabilities to GCS storage and update the URI to model_data
+        self.foldFitProbabilitiesMergedDf = merge_oos_predictions(
+            self.foldFitProbabilities.metadata, self.foldFitProbabilities.probabilities
+        )
+        # Upload the validated fold predictions for recovery and downstream training.
+        foldFitCsvUri = gcs.save_csv(
+            df_or_path=self.foldFitProbabilitiesMergedDf,
+            blob_path=fold_fit_df_blob_path,
+        )
 
-        return self.model_data, foldFitProbabilities
+        self.model_data.lgb_fold_fit_stage_data = model_file_N_probabilities(
+            partition="oos", merged_probabilities_uri=foldFitCsvUri
+        )
+        self.model_data.active_stage = "final-fit"
+        self.model_data = model_training_data_db.save(self.model_data)
 
+        return self.model_data, self.foldFitProbabilitiesMergedDf
+
+    # endregion [c6]
+
+    # region [c7] DES: run_final_fit
     def run_final_fit(
         self,
     ) -> tuple[
         ModelTrainingDataSchema | None,
-        finalFitStageReturn_t | None,
+        lgb.Booster | None,
+        pd.DataFrame | None,
     ]:
         if not self.model_data:
             logger.error("final_fit stage cannot proceed without model_data")
-            return self.model_data, None
+            return self.model_data, None, None
         if not self.selection:
             logger.error("final_fit stage cannot proceed without selection_stage_data")
-            return self.model_data, None
+            return self.model_data, None, None
+
+        final_fit_df_blob_path = (
+            f"{self.model_data.MODEL_UNIQUE_VERSION}/final_fit_oos_predictions.csv"
+        )
+        final_lgb_model_path = (
+            f"{self.model_data.MODEL_UNIQUE_VERSION}/final_lgb_model.txt"
+        )
         if (
-            self.model_data.active_stage != "final_fit"
+            self.model_data.active_stage != "final-fit"
             or self.model_data.lgb_final_fit_stage_data is not None
         ):
             logger.info(
-                "Skipping LightGBM fold_fit at stage %s; saved result present: %s",
+                "Skipping LightGBM final_fit at stage %s; saved result present: %s",
                 self.model_data.active_stage,
-                self.model_data.lgb_fold_fit_stage_data is not None,
+                self.model_data.lgb_final_fit_stage_data is not None,
             )
+            self.finalModel = gcs.load_booster(blob_path=final_lgb_model_path)
+            self.finalFitProbabilitiesMergedDf = gcs.load_csv(final_fit_df_blob_path)
+            return self.model_data, self.finalModel, self.finalFitProbabilitiesMergedDf
 
-            # TODO download & return final_fit OOS probabilities from cloud
-            return self.model_data, None
-
-        finalFitReturn = run_final_fit(
+        self.finalFitReturn = run_final_fit(
             ticker_cache=self.ticker_cache,
             WalkForwardPlan=self.walkForwardPlan,
             direction=self.direction,
@@ -244,20 +287,50 @@ class LGB_TrainingClass:
             save_predictions=False,
         )
 
-        return self.model_data, finalFitReturn
+        self.finalFitProbabilitiesMergedDf = merge_oos_predictions(
+            self.finalFitReturn.predictionsData.metadata,
+            self.finalFitReturn.predictionsData.probabilities,
+        )
 
+        # Persist the native Booster in cloud storage for later stage recovery.
+        finalModelUri = gcs.save_booster(
+            model=self.finalFitReturn.final_model,
+            blob_path=final_lgb_model_path,
+        )
+
+        finalFitCsvUri = gcs.save_csv(
+            df_or_path=self.finalFitProbabilitiesMergedDf,
+            blob_path=final_fit_df_blob_path,
+        )
+
+        self.model_data.lgb_final_fit_stage_data = model_file_N_probabilities(
+            partition="final",
+            merged_probabilities_uri=finalFitCsvUri,
+            model_uri=finalModelUri,
+        )
+
+        self.model_data = model_training_data_db.save(self.model_data)
+
+        return (
+            self.model_data,
+            self.finalFitReturn.final_model,
+            self.finalFitProbabilitiesMergedDf,
+        )
+
+    # endregion [c7]
+
+    # region [c8] save_oos_n_final_predictions
     def save_oos_n_final_predictions(
         self,
         *,
-        foldFitProbabilities: predictionProbabilities_t,
-        finalFitProbabilities: predictionProbabilities_t,
+        foldFitProbabilitiesMergedDf: pd.DataFrame,
+        finalFitProbabilitiesMergedDf: pd.DataFrame,
     ):
         oos_prediction_path = write_oos_predictions(
-            self.direction,
-            "lgb",
-            foldFitProbabilities.metadata,
-            foldFitProbabilities.probabilities,
+            direction=self.direction,
+            family="lgb",
             partition="oos",
+            mergedFrame=foldFitProbabilitiesMergedDf,
         )
         logger.info(
             "Saved %s LGB oos prediction streams at path: %s",
@@ -266,14 +339,16 @@ class LGB_TrainingClass:
         )
 
         final_prediction_path = write_oos_predictions(
-            self.direction,
-            "lgb",
-            finalFitProbabilities.metadata,
-            finalFitProbabilities.probabilities,
+            direction=self.direction,
+            family="lgb",
             partition="final",
+            mergedFrame=finalFitProbabilitiesMergedDf,
         )
         logger.info(
             "Saved %s LGB final prediction streams at path: %s",
             self.direction,
             final_prediction_path,
         )
+
+
+# endregion [c8]

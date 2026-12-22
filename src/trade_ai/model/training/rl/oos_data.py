@@ -166,11 +166,11 @@ def _write_oos_manifest(
 
 
 def write_oos_predictions(
+    *,
     direction: Direction,
     family: ModelFamily,
-    metadata: pd.DataFrame,
-    probabilities: np.ndarray,
-    partition: PredictionPartition = "oos",
+    partition: PredictionPartition,
+    mergedFrame: pd.DataFrame,
 ) -> Path:
     """Persist one base model's OOS or final-holdout prediction stream.
 
@@ -191,12 +191,9 @@ def write_oos_predictions(
             f"checkpoint {checkpoint_path}"
         )
 
-    # Build the shared validated frame so local and GCS writers use identical data.
-    frame = merge_oos_predictions(metadata, probabilities)
-
     # Replace the CSV atomically so PPO never reads a partially written stream.
     path = oos_prediction_path(direction, family, partition)
-    _write_local_prediction_csv(frame, path)
+    _write_local_prediction_csv(mergedFrame, path)
 
     # Store schema and checkpoint provenance beside the CSV for validation on load.
     _write_oos_manifest(
@@ -205,7 +202,7 @@ def write_oos_predictions(
         family=family,
         partition=partition,
         checkpoint_path=checkpoint_path,
-        row_count=len(frame),
+        row_count=len(mergedFrame),
     )
     return path
 
