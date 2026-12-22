@@ -141,21 +141,23 @@ class TrainingRunner:
         self.activeTrainingSessionVersion = activeTrainingSessionVersion
         self.activeTrainingSessionData = activeTrainingSessionData
 
-        # Run long group first (lgb -> gru), then short group (lgb -> gru).
-        # long_succeeded = self._train_direction_group("Long", command.long_models)
-        # short_succeeded = self._train_direction_group("Short", command.short_models)
-        # base_training_succeeded = long_succeeded and short_succeeded
-
         base_training_succeeded = True
 
         if not self.activeTrainingSessionData:
             logger.error("error while fetching/setting-up training model stage")
             return False
+        # endregion[c2]
 
+        # Run long group first (lgb -> gru), then short group (lgb -> gru).
+        # long_succeeded = self._train_direction_group("Long", command.long_models)
+        # short_succeeded = self._train_direction_group("Short", command.short_models)
+        # base_training_succeeded = long_succeeded and short_succeeded
+
+        # region[c3] DES: train base models available in Training command
         for index, model_name in enumerate(training_session_data_db.stage_order):
             if model_name in command.long_models or model_name in command.short_models:
                 logger.info(
-                    f"model to be trained : {index} - {model_name}. checking model training status"
+                    f"Model to be trained : {index} - {model_name}. checking model training status"
                 )
                 can_train = False
                 model_data = model_training_data_db.get(
@@ -181,8 +183,9 @@ class TrainingRunner:
                     base_training_succeeded = self._train_base_model(
                         model_name=model_name, model_data=model_data
                     )
-            # check if the stage is already trained or is in between
+            # endregion[c3]
 
+        # region[c4] DES: train meta/PPO model
         meta_training_succeeded = True
         if command.train_meta_agent:
             if has_base_models and not base_training_succeeded:
@@ -194,6 +197,7 @@ class TrainingRunner:
                 meta_training_succeeded = self._train_meta_agent()
 
         return base_training_succeeded and meta_training_succeeded
+        # endregion[c4]
 
     @staticmethod
     @log_duration("Data download")
