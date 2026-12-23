@@ -10,6 +10,81 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from trade_ai.db.firestore import db
 
 
+@dataclass
+class ConnectionStatus:
+    connected: bool = False
+    state_loaded: bool = False
+    error: str | None = None
+
+
+class FirestoreSingleton[T: BaseModel]:
+    def __init__(self, collection_name: str, fixed_doc_id: str, schema: type[T]):
+        self.collection_name = collection_name
+        self.fixed_doc_id = fixed_doc_id
+        self.schema = schema
+        self._collection = db.collection(collection_name)
+        self.doc_ref = db.collection(collection_name).document(fixed_doc_id)
+
+    def create(self, data: dict | T) -> T:
+        """Creates the singleton ONLY if it does not already exist."""
+        validated = (
+            data if isinstance(data, self.schema) else self.schema.model_validate(data)
+        )
+        try:
+            self.doc_ref.create(validated.model_dump())
+            return validated
+        except AlreadyExists:
+            raise FileExistsError(
+                f"Singleton document '{self.fixed_doc_id}' already exists and cannot be created twice."
+            )
+
+    def _upsert(self, data: dict | T) -> T:
+        """Creates the singleton if missing, or overwrites it if it already exists."""
+        validated = (
+            data if isinstance(data, self.schema) else self.schema.model_validate(data)
+        )
+        self.doc_ref.set(validated.model_dump())
+        return validated
+
+    def update(self, partial_data: dict[str, Any]) -> T:
+        """Updates specific fields on an existing singleton and validates the merged schema."""
+        current = self.get()
+        if current is None:
+            raise FileNotFoundError(
+                f"Singleton document '{self.fixed_doc_id}' does not exist yet. Use create_once() or upsert() first."
+            )
+        merged = {**current.model_dump(), **partial_data}
+        validated = self.schema.model_validate(merged)
+        self.doc_ref.update(partial_data)
+        return validated
+
+    def get(self, *, timeout: float = 5.0) -> T | None:
+        """Fetches the singleton document."""
+        snap = self.doc_ref.get(timeout=timeout)
+        if not snap.exists:
+            return None
+        return self.schema.model_validate(snap.to_dict())
+
+    def check_connection_and_state(self, timeout: float = 5.0) -> ConnectionStatus:
+        """
+        Verifies live network/auth connectivity to Firestore and checks if state is loaded.
+        """
+        status: ConnectionStatus = ConnectionStatus()
+        try:
+            # 1. Fetch the configured singleton document to verify Firestore connectivity.
+            doc = self.doc_ref.get(timeout=timeout)
+            status.connected = True
+            # 2. State is loaded when the fixed singleton document exists.
+            status.state_loaded = doc.exists
+
+        except GoogleAPIError as e:
+            status.error = f"GCP API Error: {e}"
+        except Exception as e:
+            status.error = f"Connection failed: {e!s}"
+
+        return status
+
+
 class FirestoreCollection[T: BaseModel]:
     def __init__(
         self,
@@ -52,7 +127,13 @@ class FirestoreCollection[T: BaseModel]:
             raise ValueError(
                 f"Configured id_field '{self.id_field}' resolved to an empty string."
             )
-        return self._create(doc_id, validated)
+        try:
+            self.collection.document(doc_id).create(validated.model_dump())
+            return validated
+        except AlreadyExists:
+            raise FileExistsError(
+                f"Document '{doc_id}' already exists in '{self.collection.id}'."
+            )
 
     # Create or Overwrites the entire document (including timestamp)
     def _save(self, doc_id: str, data: dict | T) -> T:
@@ -89,81 +170,6 @@ class FirestoreCollection[T: BaseModel]:
     def find_by(self, field: str, value: Any) -> list[T]:
         query = self.collection.where(filter=FieldFilter(field, "==", value))
         return [self.schema.model_validate(doc.to_dict()) for doc in query.stream()]
-
-
-@dataclass
-class ConnectionStatus:
-    connected: bool = False
-    state_loaded: bool = False
-    error: str | None = None
-
-
-class FirestoreSingleton[T: BaseModel]:
-    def __init__(self, collection_name: str, fixed_doc_id: str, schema: type[T]):
-        self.collection_name = collection_name
-        self.fixed_doc_id = fixed_doc_id
-        self.schema = schema
-        self._collection = db.collection(collection_name)
-        self.doc_ref = db.collection(collection_name).document(fixed_doc_id)
-
-    def create_once(self, data: dict | T) -> T:
-        """Creates the singleton ONLY if it does not already exist."""
-        validated = (
-            data if isinstance(data, self.schema) else self.schema.model_validate(data)
-        )
-        try:
-            self.doc_ref.create(validated.model_dump())
-            return validated
-        except AlreadyExists:
-            raise FileExistsError(
-                f"Singleton document '{self.fixed_doc_id}' already exists and cannot be created twice."
-            )
-
-    def _upsert(self, data: dict | T) -> T:
-        """Creates the singleton if missing, or overwrites it if it already exists."""
-        validated = (
-            data if isinstance(data, self.schema) else self.schema.model_validate(data)
-        )
-        self.doc_ref.set(validated.model_dump())
-        return validated
-
-    def update(self, partial_data: dict[str, Any]) -> T:
-        """Updates specific fields on an existing singleton and validates the merged schema."""
-        current = self.get()
-        if current is None:
-            raise FileNotFoundError(
-                f"Singleton document '{self.fixed_doc_id}' does not exist yet. Use upsert() first."
-            )
-        merged = {**current.model_dump(), **partial_data}
-        validated = self.schema.model_validate(merged)
-        self.doc_ref.update(partial_data)
-        return validated
-
-    def get(self, *, timeout: float = 5.0) -> T | None:
-        """Fetches the singleton document."""
-        snap = self.doc_ref.get(timeout=timeout)
-        if not snap.exists:
-            return None
-        return self.schema.model_validate(snap.to_dict())
-
-    def check_connection_and_state(self, timeout: float = 5.0) -> ConnectionStatus:
-        """
-        Verifies live network/auth connectivity to Firestore and checks if state is loaded.
-        """
-        status: ConnectionStatus = ConnectionStatus()
-        try:
-            # 1. Fetch the configured singleton document to verify Firestore connectivity.
-            doc = self.doc_ref.get(timeout=timeout)
-            status.connected = True
-            # 2. State is loaded when the fixed singleton document exists.
-            status.state_loaded = doc.exists
-
-        except GoogleAPIError as e:
-            status.error = f"GCP API Error: {e}"
-        except Exception as e:
-            status.error = f"Connection failed: {e!s}"
-
-        return status
 
 
 class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):

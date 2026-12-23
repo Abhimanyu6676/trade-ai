@@ -68,7 +68,7 @@ class _trainingStateStore:
         self, ACTIVE_TRAINING_SESSION: str = "1_1_1"
     ) -> ActiveTrainingSessionVersionSchema | None:
         """Creates a default activeTrainingSession doc"""
-        temp = active_training_version_db.create_once(
+        temp = active_training_version_db.create(
             ActiveTrainingSessionVersionSchema(
                 ACTIVE_UNIQUE_VERSION=ACTIVE_TRAINING_SESSION
             )
