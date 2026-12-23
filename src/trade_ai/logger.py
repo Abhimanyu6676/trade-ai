@@ -2,11 +2,14 @@
 
 import functools
 import logging
+import sys
 import time
 from collections.abc import Callable
 from typing import ParamSpec, TypeVar, cast
 
 # 1. Define a custom level number (25 sits between INFO=20 and WARNING=30)
+INDENT_LEVEL = 21
+logging.addLevelName(INDENT_LEVEL, " ")
 HIGHLIGHT_LEVEL = 25
 logging.addLevelName(HIGHLIGHT_LEVEL, "HIGHLIGHT")
 
@@ -16,22 +19,60 @@ class CustomLogger(logging.Logger):
         # check if custom level is enabled
         if self.isEnabledFor(HIGHLIGHT_LEVEL):
             # Format the message to stand out
-            formatted_msg = f"\n{'=' * 40}\n★ {message} ★\n{'=' * 40}"
-            # Pass it to the standard .info() method along with any extra args
-            self._log(HIGHLIGHT_LEVEL, formatted_msg, args, **kwargs)
+            self._log(HIGHLIGHT_LEVEL, message, args, **kwargs)
+
+    def indent(self, message: str, *args, **kwargs):
+        def line(char: str, length: int = 80) -> str:
+            return char * length
+
+        if self.isEnabledFor(INDENT_LEVEL):
+            pad = line(" ", 30)
+            border = line("-", 80)
+            centered_text = f"★ {message} ★".center(80)  # Or f"{f'★ {message} ★':^60}"
+
+            formatted_msg = f"\n{pad}{border}\n{pad}{centered_text}\n{pad}{border}"
+            self._log(INDENT_LEVEL, formatted_msg, args, **kwargs)
+
+
+class ColorFormatter(logging.Formatter):
+    RED = "\033[91m"
+    BOLD_RED = "\033[1;91m"
+    CYAN = "\033[96m"
+    YELLOW = "\033[93m"
+    RESET = "\033[0m"
+
+    COLORS = {
+        logging.WARNING: YELLOW,
+        logging.ERROR: RED,
+        logging.CRITICAL: BOLD_RED,
+        HIGHLIGHT_LEVEL: CYAN,
+    }
+
+    def format(self, record: logging.LogRecord) -> str:
+        formatted = super().format(record)
+        color = self.COLORS.get(record.levelno)
+        # Only apply ANSI colors if outputting to a live terminal (keeps piped logs clean)
+        if color and sys.stderr.isatty():
+            return f"{color}{formatted}{self.RESET}"
+        return formatted
 
 
 # Tell Python's logging module to use your custom class before calling getLogger
 logging.setLoggerClass(CustomLogger)
 
+# Configure console handler with ColorFormatter
+console_handler = logging.StreamHandler()
+console_handler.setFormatter(
+    ColorFormatter("%(asctime)s - %(levelname)s - %(message)s")
+)
+
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
+    handlers=[console_handler],
 )
 
 # cast() tells Pylance: "Treat this returned object as CustomLogger"
 logger = cast(CustomLogger, logging.getLogger("trade_ai"))
-# logger = logging.getLogger("trade_ai")
 
 
 P = ParamSpec("P")

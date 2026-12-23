@@ -29,7 +29,7 @@ class _trainingStateStore:
             )
 
         if not self._activeTrainingVersion_status.state_loaded:
-            logger.info("activeTrainingSessionVersion doesn't exists")
+            logger.error("activeTrainingSessionVersion doesn't exists")
             return
 
         self._activeTrainingVersion = active_training_version_db.get()
