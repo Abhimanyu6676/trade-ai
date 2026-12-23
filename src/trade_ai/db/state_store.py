@@ -50,7 +50,7 @@ class _trainingStateStore:
             return
 
         tempActiveTrainingSessionData = training_session_data_db.get(
-            self._activeTrainingVersion.ACTIVE_UNIQUE_VERSION
+            doc_id=self._activeTrainingVersion.ACTIVE_UNIQUE_VERSION
         )
 
         if tempActiveTrainingSessionData:
@@ -69,7 +69,7 @@ class _trainingStateStore:
     ) -> ActiveTrainingSessionVersionSchema | None:
         """Creates a default activeTrainingSession doc"""
         temp = active_training_version_db.create(
-            ActiveTrainingSessionVersionSchema(
+            data=ActiveTrainingSessionVersionSchema(
                 ACTIVE_UNIQUE_VERSION=ACTIVE_TRAINING_SESSION
             )
         )
@@ -88,7 +88,7 @@ class _trainingStateStore:
     def createActiveTrainingData(
         self, data: TrainingSessionDataSchema
     ) -> TrainingSessionDataSchema | None:
-        temp = training_session_data_db.create(data)
+        temp = training_session_data_db.create(data=data)
         if temp:
             self._activeTrainingSessionData = temp
             self._activeTrainingSessionData_status = True

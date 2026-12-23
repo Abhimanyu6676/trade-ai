@@ -68,7 +68,7 @@ class LGB_TrainingClass:
                 "No model_data found, creating a fresh model_data before starting training"
             )
             model_data = model_training_data_db.create(
-                ModelTrainingDataSchema(
+                data=ModelTrainingDataSchema(
                     model_name="long_lgb" if self.direction == "long" else "short_lgb",
                     direction=self.direction,
                     model_family="lgb",
@@ -125,7 +125,7 @@ class LGB_TrainingClass:
             return False
 
         self.model_data.model_training_status = "FINISHED"
-        self.model_data = model_training_data_db.save(self.model_data)
+        self.model_data = model_training_data_db.save(data=self.model_data)
 
         if not self.model_data or self.model_data.model_training_status != "FINISHED":
             logger.error(
@@ -176,7 +176,7 @@ class LGB_TrainingClass:
         self.selection = selection
         self.model_data.lgb_selection_stage_data = selection
         self.model_data.active_stage = "fold-fit"
-        self.model_data = model_training_data_db.save(self.model_data)
+        self.model_data = model_training_data_db.save(data=self.model_data)
         return self.model_data
 
     # endregion [c5]
@@ -236,7 +236,7 @@ class LGB_TrainingClass:
             partition="oos", merged_probabilities_uri=foldFitCsvUri
         )
         self.model_data.active_stage = "final-fit"
-        self.model_data = model_training_data_db.save(self.model_data)
+        self.model_data = model_training_data_db.save(data=self.model_data)
 
         return self.model_data, self.foldFitProbabilitiesMergedDf
 
@@ -309,7 +309,7 @@ class LGB_TrainingClass:
             model_uri=finalModelUri,
         )
 
-        self.model_data = model_training_data_db.save(self.model_data)
+        self.model_data = model_training_data_db.save(data=self.model_data)
 
         return (
             self.model_data,

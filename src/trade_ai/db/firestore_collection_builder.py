@@ -10,6 +10,92 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from trade_ai.db.firestore import db
 
 
+class FirestoreCollection[T: BaseModel]:
+    def __init__(
+        self,
+        *,
+        collection_name: str,
+        schema: type[T],
+        id_field: str,
+    ):
+        if not id_field:
+            raise ValueError(
+                f"Collection '{collection_name}' requires an `id_field` for create() and save()."
+            )
+        self.schema = schema
+        self.id_field = id_field
+        self.collection = db.collection(collection_name)
+        self.data: T | None = None
+
+    # Creates the document, Fails atomically with AlreadyExists (409)
+    def _create(self, *, doc_id: str, data: T, storeDoc: bool = False) -> T:
+        """Creates a new document ONLY if `doc_id` does not already exist.
+        doesn't save it to `self.data` field, unless storeDoc is True"""
+        validated = (
+            data if isinstance(data, self.schema) else self.schema.model_validate(data)
+        )
+        try:
+            self.collection.document(doc_id).create(validated.model_dump())
+            if storeDoc:
+                self.data = validated
+            return validated
+        except AlreadyExists:
+            raise FileExistsError(
+                f"Document '{doc_id}' already exists in '{self.collection.id}'."
+            )
+
+    # Creates the document, Fails atomically with AlreadyExists (409)
+    def create(self, *, data: T, storeDoc: bool = True) -> T:
+        """Creates a new document using `id_field` ONLY if it does not already exist.
+        Also save it to `self.data` field"""
+
+        doc_id = str(getattr(data, self.id_field))
+        if not doc_id:
+            raise ValueError(
+                f"Configured id_field '{self.id_field}' resolved to an empty string."
+            )
+        return self._create(doc_id=doc_id, data=data, storeDoc=storeDoc)
+
+    # Create or Overwrites the entire document (including timestamp)
+    def _save(self, *, doc_id: str, data: T, storeDoc: bool = False) -> T:
+        """Validates data and uses the `doc_id`  as the Firestore Document ID.
+        doesn't save it to `self.data` field, unless storeDoc is True"""
+
+        validated = (
+            data if isinstance(data, self.schema) else self.schema.model_validate(data)
+        )
+        self.collection.document(doc_id).set(validated.model_dump())
+        if storeDoc:
+            self.data = validated
+        return validated
+
+    # Create or Overwrites the entire document (including timestamp)
+    def save(self, *, data: T, storeDoc: bool = True) -> T:
+        """Validates data and uses the configured `id_field` as the Firestore Document ID.
+        Also save it to `self.data` field"""
+
+        doc_id = str(getattr(data, self.id_field))
+        if not doc_id:
+            raise ValueError(
+                f"Configured id_field '{self.id_field}' resolved to an empty string."
+            )
+        return self._save(doc_id=doc_id, data=data, storeDoc=storeDoc)
+
+    def get(self, *, doc_id: str, storeDoc: bool = False) -> T | None:
+        """Fetches the firestore doc, Also save it to `self.data` field before returning if `updateData` is True"""
+        snap = self.collection.document(doc_id).get()
+        if not snap.exists:
+            return None
+        validated = self.schema.model_validate(snap.to_dict())
+        if storeDoc:
+            self.data = validated
+        return validated
+
+    def find_by(self, *, field: str, value: Any) -> list[T]:
+        query = self.collection.where(filter=FieldFilter(field, "==", value))
+        return [self.schema.model_validate(doc.to_dict()) for doc in query.stream()]
+
+
 @dataclass
 class ConnectionStatus:
     connected: bool = False
@@ -24,31 +110,36 @@ class FirestoreSingleton[T: BaseModel]:
         self.schema = schema
         self._collection = db.collection(collection_name)
         self.doc_ref = db.collection(collection_name).document(fixed_doc_id)
+        self.data: T | None = None
 
-    def create(self, data: dict | T) -> T:
+    def create(self, *, data: T, storeDoc: bool = True) -> T:
         """Creates the singleton ONLY if it does not already exist."""
         validated = (
             data if isinstance(data, self.schema) else self.schema.model_validate(data)
         )
         try:
             self.doc_ref.create(validated.model_dump())
+            if storeDoc:
+                self.data = validated
             return validated
         except AlreadyExists:
             raise FileExistsError(
                 f"Singleton document '{self.fixed_doc_id}' already exists and cannot be created twice."
             )
 
-    def _upsert(self, data: dict | T) -> T:
+    def _upsert(self, *, data: T, storeDoc: bool = True) -> T:
         """Creates the singleton if missing, or overwrites it if it already exists."""
         validated = (
             data if isinstance(data, self.schema) else self.schema.model_validate(data)
         )
         self.doc_ref.set(validated.model_dump())
+        if storeDoc:
+            self.data = validated
         return validated
 
-    def update(self, partial_data: dict[str, Any]) -> T:
+    def update(self, *, partial_data: dict[str, Any], storeDoc: bool = True) -> T:
         """Updates specific fields on an existing singleton and validates the merged schema."""
-        current = self.get()
+        current = self.get(storeDoc=False)
         if current is None:
             raise FileNotFoundError(
                 f"Singleton document '{self.fixed_doc_id}' does not exist yet. Use create_once() or upsert() first."
@@ -56,16 +147,23 @@ class FirestoreSingleton[T: BaseModel]:
         merged = {**current.model_dump(), **partial_data}
         validated = self.schema.model_validate(merged)
         self.doc_ref.update(partial_data)
+        if storeDoc:
+            self.data = validated
         return validated
 
-    def get(self, *, timeout: float = 5.0) -> T | None:
+    def get(self, *, timeout: float = 5.0, storeDoc: bool = True) -> T | None:
         """Fetches the singleton document."""
         snap = self.doc_ref.get(timeout=timeout)
         if not snap.exists:
             return None
-        return self.schema.model_validate(snap.to_dict())
+        validated = self.schema.model_validate(snap.to_dict())
+        if storeDoc:
+            self.data = validated
+        return validated
 
-    def check_connection_and_state(self, timeout: float = 5.0) -> ConnectionStatus:
+    def check_connection_and_state(
+        self, timeout: float = 5.0, storeDoc: bool = True
+    ) -> ConnectionStatus:
         """
         Verifies live network/auth connectivity to Firestore and checks if state is loaded.
         """
@@ -76,6 +174,9 @@ class FirestoreSingleton[T: BaseModel]:
             status.connected = True
             # 2. State is loaded when the fixed singleton document exists.
             status.state_loaded = doc.exists
+            if doc.exists & storeDoc:
+                validated = self.schema.model_validate(doc.to_dict())
+                self.data = validated
 
         except GoogleAPIError as e:
             status.error = f"GCP API Error: {e}"
@@ -83,93 +184,6 @@ class FirestoreSingleton[T: BaseModel]:
             status.error = f"Connection failed: {e!s}"
 
         return status
-
-
-class FirestoreCollection[T: BaseModel]:
-    def __init__(
-        self,
-        *,
-        collection_name: str,
-        schema: type[T],
-        id_field: str | None = None,
-    ):
-        self.schema = schema
-        self.id_field = id_field
-        self.collection = db.collection(collection_name)
-        self.data: T | None = None
-
-    # Creates the document, Fails atomically with AlreadyExists (409)
-    def _create(self, doc_id: str, data: dict | T) -> T:
-        """Creates a new document ONLY if `doc_id` does not already exist."""
-        validated = (
-            data if isinstance(data, self.schema) else self.schema.model_validate(data)
-        )
-        try:
-            self.collection.document(doc_id).create(validated.model_dump())
-            return validated
-        except AlreadyExists:
-            raise FileExistsError(
-                f"Document '{doc_id}' already exists in '{self.collection.id}'."
-            )
-
-    # Creates the document, Fails atomically with AlreadyExists (409)
-    def create(self, data: dict | T) -> T:
-        """Creates a new document using `id_field` ONLY if it does not already exist."""
-        if not self.id_field:
-            raise ValueError(
-                f"Cannot call create_auto() on '{self.collection.id}': no `id_field` was configured."
-            )
-        validated = (
-            data if isinstance(data, self.schema) else self.schema.model_validate(data)
-        )
-        doc_id = str(getattr(validated, self.id_field))
-        if not doc_id:
-            raise ValueError(
-                f"Configured id_field '{self.id_field}' resolved to an empty string."
-            )
-        try:
-            self.collection.document(doc_id).create(validated.model_dump())
-            return validated
-        except AlreadyExists:
-            raise FileExistsError(
-                f"Document '{doc_id}' already exists in '{self.collection.id}'."
-            )
-
-    # Create or Overwrites the entire document (including timestamp)
-    def _save(self, doc_id: str, data: dict | T) -> T:
-        validated = (
-            data if isinstance(data, self.schema) else self.schema.model_validate(data)
-        )
-        self.collection.document(doc_id).set(validated.model_dump())
-        return validated
-
-    # Create or Overwrites the entire document (including timestamp)
-    def save(self, data: dict | T) -> T:
-        """Validates data and uses the configured `id_field` as the Firestore Document ID."""
-        if not self.id_field:
-            raise ValueError(
-                f"Cannot call save_auto() on '{self.collection.id}': no `id_field` was configured."
-            )
-        validated = (
-            data if isinstance(data, self.schema) else self.schema.model_validate(data)
-        )
-        doc_id = str(getattr(validated, self.id_field))
-        if not doc_id:
-            raise ValueError(
-                f"Configured id_field '{self.id_field}' resolved to an empty string."
-            )
-        self.collection.document(doc_id).set(validated.model_dump())
-        return validated
-
-    def get(self, doc_id: str) -> T | None:
-        snap = self.collection.document(doc_id).get()
-        if not snap.exists:
-            return None
-        return self.schema.model_validate(snap.to_dict())
-
-    def find_by(self, field: str, value: Any) -> list[T]:
-        query = self.collection.where(filter=FieldFilter(field, "==", value))
-        return [self.schema.model_validate(doc.to_dict()) for doc in query.stream()]
 
 
 class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):
@@ -180,7 +194,7 @@ class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):
         schema: type[T],
         stage_field: str,
         stage_order: tuple[S, ...],
-        id_field: str | None = None,
+        id_field: str,
     ):
         super().__init__(
             collection_name=collection_name,
@@ -223,6 +237,7 @@ class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):
         doc_id: str,
         new_stage: S,
         enforce_order: bool = True,
+        storeDoc: bool = True,
     ) -> T:
         """Updates `self.stage_field` in Firestore and on the returned Pydantic model."""
         if new_stage not in self.stage_order:
@@ -230,7 +245,7 @@ class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):
                 f"Invalid stage '{new_stage}'. Must be one of {self.stage_order}."
             )
 
-        current = self.get(doc_id)
+        current = self.get(doc_id=doc_id)
         if current is None:
             raise FileNotFoundError(
                 f"Document '{doc_id}' not found in '{self.collection.id}'."
@@ -261,11 +276,15 @@ class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):
         if "timestamp" in self.schema.model_fields:
             local_update["timestamp"] = now
 
-        return current.model_copy(update=local_update)
+        # Cache the updated model on the inherited FirestoreCollection instance.
+        updated = current.model_copy(update=local_update)
+        if storeDoc:
+            self.data = updated
+        return updated
 
-    def advance_stage(self, *, doc_id: str) -> T:
+    def advance_stage(self, *, doc_id: str, storeDoc: bool = True) -> T:
         """Advance to the next ordered stage, initializing null stages at the first one."""
-        current = self.get(doc_id)
+        current = self.get(doc_id=doc_id)
         if current is None:
             raise FileNotFoundError(
                 f"Document '{doc_id}' not found in '{self.collection.id}'."
@@ -278,6 +297,7 @@ class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):
                 doc_id=doc_id,
                 new_stage=self.stage_order[0],
                 enforce_order=False,
+                storeDoc=storeDoc,
             )
 
         curr_idx = self.stage_order.index(current_stage)
@@ -288,4 +308,4 @@ class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):
             )
 
         next_stage = self.stage_order[curr_idx + 1]
-        return self.update_stage(doc_id=doc_id, new_stage=next_stage)
+        return self.update_stage(doc_id=doc_id, new_stage=next_stage, storeDoc=storeDoc)
