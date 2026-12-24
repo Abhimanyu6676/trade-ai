@@ -8,6 +8,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from trade_ai.db.firestore import db
+from trade_ai.logger import logger
 
 
 class FirestoreCollection[T: BaseModel]:
@@ -38,7 +39,7 @@ class FirestoreCollection[T: BaseModel]:
             self.collection.document(doc_id).create(validated.model_dump())
             if storeDoc:
                 self.data = validated
-            return validated
+            return validated.model_copy(deep=True)
         except AlreadyExists:
             raise FileExistsError(
                 f"Document '{doc_id}' already exists in '{self.collection.id}'."
@@ -67,7 +68,7 @@ class FirestoreCollection[T: BaseModel]:
         self.collection.document(doc_id).set(validated.model_dump())
         if storeDoc:
             self.data = validated
-        return validated
+        return validated.model_copy(deep=True)
 
     # Create or Overwrites the entire document (including timestamp)
     def save(self, *, data: T, storeDoc: bool = True) -> T:
@@ -89,7 +90,7 @@ class FirestoreCollection[T: BaseModel]:
         validated = self.schema.model_validate(snap.to_dict())
         if storeDoc:
             self.data = validated
-        return validated
+        return validated.model_copy(deep=True)
 
     def find_by(self, *, field: str, value: Any) -> list[T]:
         query = self.collection.where(filter=FieldFilter(field, "==", value))
@@ -104,13 +105,15 @@ class ConnectionStatus:
 
 
 class FirestoreSingleton[T: BaseModel]:
-    def __init__(self, collection_name: str, fixed_doc_id: str, schema: type[T]):
+    def __init__(self, *, collection_name: str, fixed_doc_id: str, schema: type[T]):
         self.collection_name = collection_name
         self.fixed_doc_id = fixed_doc_id
         self.schema = schema
         self._collection = db.collection(collection_name)
         self.doc_ref = db.collection(collection_name).document(fixed_doc_id)
+        # Keep the loaded singleton state isolated from other wrapper instances.
         self.data: T | None = None
+        self.status = self.check_connection_and_state()
 
     def create(self, *, data: T, storeDoc: bool = True) -> T:
         """Creates the singleton ONLY if it does not already exist."""
@@ -121,7 +124,7 @@ class FirestoreSingleton[T: BaseModel]:
             self.doc_ref.create(validated.model_dump())
             if storeDoc:
                 self.data = validated
-            return validated
+            return validated.model_copy(deep=True)
         except AlreadyExists:
             raise FileExistsError(
                 f"Singleton document '{self.fixed_doc_id}' already exists and cannot be created twice."
@@ -135,7 +138,7 @@ class FirestoreSingleton[T: BaseModel]:
         self.doc_ref.set(validated.model_dump())
         if storeDoc:
             self.data = validated
-        return validated
+        return validated.model_copy(deep=True)
 
     def update(self, *, partial_data: dict[str, Any], storeDoc: bool = True) -> T:
         """Updates specific fields on an existing singleton and validates the merged schema."""
@@ -149,7 +152,7 @@ class FirestoreSingleton[T: BaseModel]:
         self.doc_ref.update(partial_data)
         if storeDoc:
             self.data = validated
-        return validated
+        return validated.model_copy(deep=True)
 
     def get(self, *, timeout: float = 5.0, storeDoc: bool = True) -> T | None:
         """Fetches the singleton document."""
@@ -159,7 +162,7 @@ class FirestoreSingleton[T: BaseModel]:
         validated = self.schema.model_validate(snap.to_dict())
         if storeDoc:
             self.data = validated
-        return validated
+        return validated.model_copy(deep=True)
 
     def check_connection_and_state(
         self, timeout: float = 5.0, storeDoc: bool = True
@@ -168,6 +171,7 @@ class FirestoreSingleton[T: BaseModel]:
         Verifies live network/auth connectivity to Firestore and checks if state is loaded.
         """
         status: ConnectionStatus = ConnectionStatus()
+        logger.info("Checking Firestore connection status")
         try:
             # 1. Fetch the configured singleton document to verify Firestore connectivity.
             doc = self.doc_ref.get(timeout=timeout)
@@ -180,6 +184,8 @@ class FirestoreSingleton[T: BaseModel]:
 
         except GoogleAPIError as e:
             status.error = f"GCP API Error: {e}"
+        except ValidationError as e:
+            status.error = f"Invalid singleton document: {e}"
         except Exception as e:
             status.error = f"Connection failed: {e!s}"
 
@@ -280,7 +286,7 @@ class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):
         updated = current.model_copy(update=local_update)
         if storeDoc:
             self.data = updated
-        return updated
+        return updated.model_copy(deep=True)
 
     def advance_stage(self, *, doc_id: str, storeDoc: bool = True) -> T:
         """Advance to the next ordered stage, initializing null stages at the first one."""
@@ -298,7 +304,7 @@ class advanceStageWrapper[T: BaseModel, S: str](FirestoreCollection[T]):
                 new_stage=self.stage_order[0],
                 enforce_order=False,
                 storeDoc=storeDoc,
-            )
+            ).model_copy(deep=True)
 
         curr_idx = self.stage_order.index(current_stage)
 

@@ -1,126 +1,155 @@
-from copy import deepcopy
-
+from trade_ai.config.trading_config import SCHEMA_VERSION
 from trade_ai.logger import log_duration, logger
+from trade_ai.model.features import FEATURE_SCHEMA_VERSION
+from trade_ai.model.training.labeling import LABEL_SCHEMA_VERSION
 
-from .firestore_collection_builder import ConnectionStatus
-from .main import active_training_version_db, training_session_data_db
-from .schema import ActiveTrainingSessionVersionSchema, TrainingSessionDataSchema
+from .firestore_collection_builder import (
+    FirestoreSingleton,
+    advanceStageWrapper,
+)
+from .schema import (
+    ACTIVE_TRAINING_SCHEMA_DOC_ID,
+    DEFAULT_COLLECTION_NAME,
+    TRAINING_SESSION_VERSION_DATA_CLASS_TYPE,
+    ActiveTrainingVersionSchema,
+    SESSION_training_models_order,
+    TrainingSessionDataSchema,
+    generate_unique_version,
+)
 
 
 class _trainingStateStore:
-    _activeTrainingVersion: ActiveTrainingSessionVersionSchema | None = None
-    _activeTrainingVersion_status: ConnectionStatus = ConnectionStatus()
-    _activeTrainingSessionData: TrainingSessionDataSchema | None = None
-    _activeTrainingSessionData_status: bool = False
+    activeVersionDb: FirestoreSingleton[ActiveTrainingVersionSchema]
+    activeSessionDb: advanceStageWrapper[TrainingSessionDataSchema, str]
 
     def __init__(self):
         self._load_state()
 
-    def _load_active_training_version(self):
-        self._activeTrainingVersion_status = (
-            active_training_version_db.check_connection_and_state()
-        )
-        logger.info(f"ACTIVE_TRAINING DB status = {self._activeTrainingVersion_status}")
-
-        if not self._activeTrainingVersion_status.connected:
-            logger.error("Firestore DB is not connected, cannot proceed without DB")
-            raise RuntimeError(
-                "Firestore DB is not connected, cannot proceed without DB"
-            )
-
-        if not self._activeTrainingVersion_status.state_loaded:
-            logger.error("activeTrainingSessionVersion doesn't exists")
-            return
-
-        self._activeTrainingVersion = active_training_version_db.get()
-
-        if not self._activeTrainingVersion:
-            logger.error("activeTrainingSessionVersion exists but couldn't load")
-            raise RuntimeError("activeTrainingSessionVersion exists but couldn't load")
-
-        logger.info(f"activeTrainingSessionVersion :: {self._activeTrainingVersion}")
-
-        if not self._activeTrainingVersion_status.state_loaded:
-            self._activeTrainingVersion_status.state_loaded = True
-
-    def load_active_training_data(self):
-        logger.info("loading activeTrainingSessionData doc")
-
-        if not self._activeTrainingVersion:
-            return
-
-        tempActiveTrainingSessionData = training_session_data_db.get(
-            doc_id=self._activeTrainingVersion.ACTIVE_UNIQUE_VERSION
-        )
-
-        if tempActiveTrainingSessionData:
-            self._activeTrainingSessionData = tempActiveTrainingSessionData
-            self._activeTrainingSessionData_status = True
-            logger.info(f"activeTrainingSessionData :: {tempActiveTrainingSessionData}")
-
     @log_duration("Load Store State")
     def _load_state(self):
-        self._load_active_training_version()
-
-        self.load_active_training_data()
-
-    def createDefaultActiveTrainingVersion(
-        self, ACTIVE_TRAINING_SESSION: str = "1_1_1"
-    ) -> ActiveTrainingSessionVersionSchema | None:
-        """Creates a default activeTrainingSession doc"""
-        temp = active_training_version_db.create(
-            data=ActiveTrainingSessionVersionSchema(
-                ACTIVE_UNIQUE_VERSION=ACTIVE_TRAINING_SESSION
-            )
+        # DES: prepare activeVersion Object and fetch data
+        self.activeVersionDb = FirestoreSingleton(
+            collection_name=DEFAULT_COLLECTION_NAME,
+            fixed_doc_id=ACTIVE_TRAINING_SCHEMA_DOC_ID,
+            schema=ActiveTrainingVersionSchema,
         )
-        if temp:
-            self._activeTrainingVersion = temp
-            if not self._activeTrainingVersion_status.state_loaded:
-                self._activeTrainingVersion_status.state_loaded = True
-            return deepcopy(temp)
-        return None
+        logger.info(
+            f"activeVersionDB status : {self.activeVersionDb.status} data : {self.activeVersionDb.data}"
+        )
 
-    def getActiveTrainingVersion(self) -> ActiveTrainingSessionVersionSchema | None:
-        if self._activeTrainingVersion:
-            return deepcopy(self._activeTrainingVersion)
-        return None
+        # DES: check if DB is connected
+        if (
+            self.activeVersionDb.status is None
+            or not self.activeVersionDb.status.connected
+        ):
+            _tempErr = "Firestore DB is not connected, cannot proceed without DB"
+            logger.error(_tempErr)
+            raise RuntimeError(_tempErr)
 
-    def createActiveTrainingData(
-        self, data: TrainingSessionDataSchema
-    ) -> TrainingSessionDataSchema | None:
-        temp = training_session_data_db.create(data=data)
-        if temp:
-            self._activeTrainingSessionData = temp
-            self._activeTrainingSessionData_status = True
-            return temp
-        return None
-
-    def advanceActiveTrainingDataModelStage(
-        self,
-    ) -> TrainingSessionDataSchema | None:
-        if self._activeTrainingSessionData:
-            temp = training_session_data_db.advance_stage(
-                doc_id=self._activeTrainingSessionData.UNIQUE_VERSION
+        # DES: check if activeVersion state exists & loaded, else create new doc
+        if (
+            self.activeVersionDb.status is None
+            or not self.activeVersionDb.status.state_loaded
+        ):
+            logger.warning(
+                "activeVersionDB data doesn't exists, creating new default activeVersionSchema"
             )
-            if temp:
-                self._activeTrainingSessionData = temp
-                return temp
-        return None
+            self.activeVersionDb.create(
+                data=ActiveTrainingVersionSchema(ACTIVE_UNIQUE_VERSION="1_1_1")
+            )
+            logger.info(f"Created new activeVersion {self.activeVersionDb.data}")
 
-    def activeTrainingSessionData(self) -> TrainingSessionDataSchema | None:
-        if self._activeTrainingSessionData:
-            return deepcopy(self._activeTrainingSessionData)
-        return None
+        # DES: check if the activeVersion data exists & ACTIVE_UNIQUE_VERSION is present
+        if self.activeVersionDb.data is None or not len(
+            self.activeVersionDb.data.ACTIVE_UNIQUE_VERSION
+        ):
+            _tempErr = "activeVersion data couldn't be fetched/created, can't proceed"
+            logger.error(_tempErr)
+            raise RuntimeError(_tempErr)
 
-    def status(self) -> ConnectionStatus:
-        """Return a detached copy of the status."""
-        return deepcopy(self._activeTrainingVersion_status)
-
-    def save_state(self):
-        logger.info("")
-
-    def save_file_atomically(self, local_path: str, drive_rel_path: str):
-        logger.info("")
+        # DES: prepare activeSession Object and fetch data
+        self.activeSessionDb = advanceStageWrapper(
+            collection_name=DEFAULT_COLLECTION_NAME,
+            schema=TrainingSessionDataSchema,
+            id_field="UNIQUE_VERSION",
+            stage_field="active_training_model",
+            stage_order=SESSION_training_models_order,
+        )
+        self.activeSessionDb.get(
+            doc_id=self.activeVersionDb.data.ACTIVE_UNIQUE_VERSION, storeDoc=True
+        )
+        logger.info(f"activeSession data {self.activeSessionDb.data}")
 
 
 trainingStore = _trainingStateStore()
+
+
+@log_duration("initiate & fetch Store")
+def initiate_n_fetch_activeSession():
+    logger.info("Initiating and fetching store")
+
+    if not trainingStore.activeVersionDb.data:
+        return
+
+    currentTrainingSessionVersion = generate_unique_version(
+        TRAINING_SESSION_VERSION_DATA_CLASS_TYPE(
+            SCHEMA_VERSION=SCHEMA_VERSION,
+            FEATURE_SCHEMA_VERSION=FEATURE_SCHEMA_VERSION,
+            LABEL_SCHEMA_VERSION=LABEL_SCHEMA_VERSION,
+        )
+    )
+    if (
+        currentTrainingSessionVersion
+        != trainingStore.activeVersionDb.data.ACTIVE_UNIQUE_VERSION
+    ):
+        logger.warning(
+            "TrainingSessionVersion mismatch between active and current. checking if previous training finished"
+        )
+        activeVersionSession = trainingStore.activeSessionDb.get(
+            doc_id=trainingStore.activeVersionDb.data.ACTIVE_UNIQUE_VERSION
+        )
+        if not activeVersionSession:
+            _tempErr = "Couldn't fetch previous activeSession data, can't increment activeVersion. Either increment the activeVersion manually to force new version session or check previous session status"
+            logger.error(_tempErr)
+            raise RuntimeError(_tempErr)
+
+        if activeVersionSession.training_session_status == "FINISHED":
+            logger.info(
+                "Previous session training was completed, incrementing the previous activeVersion"
+            )
+            # bump activeVersion & activeSessionDb.data to None so it can be created in next step
+            trainingStore.activeVersionDb.update(
+                partial_data={"ACTIVE_UNIQUE_VERSION": currentTrainingSessionVersion}
+            )
+            trainingStore.activeSessionDb.data = None
+            logger.info(
+                f"Updated activeVersion to {trainingStore.activeVersionDb.data.ACTIVE_UNIQUE_VERSION}"
+            )
+        else:
+            # [ ] if previous training version was incomplete, check for --force_increment arg in command else show selector
+            # [ ] also ensure that no version number has decremented in current code and only incremented by 1
+            _tempErr = "Previous activeSession is incomplete, either complete that first or increment the activeVersion manually to force new version session"
+            logger.error(_tempErr)
+            raise RuntimeError(_tempErr)
+
+    if not trainingStore.activeSessionDb.data:
+        logger.warning(
+            "activeSession data is missing and need to initialize the activeSession, creating new activeSession."
+        )
+        trainingStore.activeSessionDb.create(
+            data=TrainingSessionDataSchema(
+                SCHEMA_VERSION=SCHEMA_VERSION,
+                FEATURE_SCHEMA_VERSION=FEATURE_SCHEMA_VERSION,
+                LABEL_SCHEMA_VERSION=LABEL_SCHEMA_VERSION,
+            )
+        )
+        logger.info(
+            f"Created default activeSession for version {trainingStore.activeVersionDb.data.ACTIVE_UNIQUE_VERSION}"
+        )
+    if (
+        not trainingStore.activeSessionDb.data
+        or not trainingStore.activeSessionDb.data.UNIQUE_VERSION
+    ):
+        _tempErr = "Unable to create and fetch activeSession, cannot proceed."
+        logger.error(_tempErr)
+        raise RuntimeError(_tempErr)

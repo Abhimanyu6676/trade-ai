@@ -44,20 +44,22 @@ checkpoint hash so PPO can reject stale forecasts.
 
 ## Firestore stage tracking status
 
-The long and short entry points accept an optional `ModelTrainingDataSchema`
-from the coordinator. When it is missing, `LGB_TrainingClass` creates a
-Firestore record for the matching model with `active_stage="selection"`; it
-then reads and logs that stage. `run_selection_stage()` only runs selection
-when the active stage is `selection` and no saved selector result exists. A
-successful result is stored in `lgb_selection_stage_data` and saved back to
-the model document before fold training. Later calls reuse the stored result,
-including when the active stage is already beyond selection. If selection
-fails its validation gate, no selector result is saved and the stage can be
-retried.
+The long and short entry points use the shared active session from
+`trainingStore`. `LGB_TrainingClass` looks up the matching model record in
+the active version's `models` subcollection and creates it with
+`active_stage="selection"` if it is missing. `run_selection_stage()` only
+runs selection when the active stage is `selection` and no saved selector
+result exists. A successful result is stored in `lgb_selection_stage_data`
+before fold training.
 
-Later-stage progress and model completion status are not persisted yet. This
-provides selector-stage recovery but does not resume an interrupted fold or
-final-fit stage.
+The trainer persists fold and final-fit stage data, including the prediction
+URIs and final model URI, then sets the model record to `FINISHED` after it
+writes the OOS and final-holdout streams. Later calls reload saved fold or
+final-fit outputs from GCS so prediction-stream writing can finish after a
+restart. Interrupted folds and final fits are retried from their beginning. A
+failed selector gate leaves the selector result unsaved so the selection stage
+can be retried. Session-level completion remains separate and is pending the
+coordinator TODO to mark the session `FINISHED` after PPO succeeds.
 
 `RawDfCache` loads each local ticker CSV on first request, retains its private
 source DataFrame, and returns a deep copy to each consumer, including the plan

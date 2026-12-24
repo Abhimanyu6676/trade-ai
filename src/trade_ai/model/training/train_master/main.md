@@ -27,16 +27,21 @@ PPO trainer from [`train_rl/main.py`](../train_rl/main.py). The wrappers keep
 direction-specific artifacts isolated while reusing the shared model-family
 implementations.
 
-The sequential runner also checks Firestore for the active training version
-and per-model status. It passes the matching model record to LightGBM, which
-can create a missing record. An in-progress record is rejected unless the
-runner is invoked with `resume_training=True`; completed records are skipped.
-The documented `train_master/main.py` entry point does not parse or pass a
-resume selection, though the direct `sequence_runner` entry point accepts
-`--resume`. LightGBM persists and reuses its selection result, while fold and
-final-fit progress still lack recovery records. See the [training lifecycle
-guide](../training.md) and [Firestore notes](../../db/firestore.md) for the
-current recovery boundary.
+The sequential runner loads the active training version and session from
+Firestore, then looks up each selected base model in the active version's
+`models` subcollection. Missing records allow training. LightGBM creates and
+updates a model record; GRU does not currently persist one. An in-progress
+LightGBM record is rejected unless the direct runner is invoked with
+`resume_training=True`; completed records are skipped. The
+`train_master/main.py` entry point does not parse or pass a resume selection,
+while the direct `sequence_runner` entry point accepts `--resume`.
+
+LightGBM persists selection, fold, and final-fit outputs and marks its model
+record `FINISHED` after saving prediction streams. Session status is not yet
+marked `FINISHED`; a TODO in `sequence_runner.py` specifies that successful
+PPO training should mark overall session completion. See the [training
+lifecycle guide](../training.md) and [Firestore notes](../../db/firestore.md)
+for the current recovery boundary.
 
 Mode and stage flags are documented with runnable examples in the
 [training guide](../training.md).

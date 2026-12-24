@@ -80,19 +80,28 @@ Detach with `Ctrl+B`, then `D`; reconnect with `tmux attach -t trade-ai-training
 ## Firestore training state
 
 The sequential coordinator checks the active schema, feature, and label version
-in Firestore before training. It then checks a separate model record for each
-selected base model. Missing records are passed to the trainer; LightGBM
-currently creates the initial record. Records marked `IN_PROGRESS` require
-the runner's resume setting, while `FINISHED` records are skipped. The version
-document is not advanced automatically when local versions change. See the
+in Firestore before training. The active version is stored in
+`ACTIVE_TRAINING_VERSION`; the session document is stored at the active
+version ID, and model records are stored in that version's `models`
+subcollection. When local versions change, the coordinator advances the active
+version only after the previous session is `FINISHED`, then creates the new
+session document.
+
+The sequential runner checks a separate model record for each selected base
+model. Missing records allow training; LightGBM creates and updates its record,
+while GRU does not currently persist one. Records marked `IN_PROGRESS` require
+the direct sequential runner's resume option, while `FINISHED` records are
+skipped. The documented `train_master/main.py` entry point does not pass a
+resume option. Session completion is still pending: the runner has a TODO to
+mark the session `FINISHED` after PPO succeeds. See the
 [Firestore notes](../../db/firestore.md) for the document layout and current
 implementation boundary.
 
 The LightGBM trainer saves successful selector output, merged fold predictions,
 final-holdout predictions, and the final Booster in GCS, then records completed
-stage data in its model document. Later calls restore saved fold or final-fit
-outputs when those stages are already recorded. This supports recovery between
-completed stages, but does not resume an interrupted fold or final fit. The documented
+stage data in its model document. Later calls reload saved fold or final-fit
+outputs so prediction-stream writing can finish after a restart. Interrupted
+folds and final fits are retried from their beginning. The documented
 `train_master/main.py` entry point also does not parse or pass a resume option,
 although the sequential-runner module has a direct `--resume` path. See the
 [LightGBM notes](train_lgb/main.md) for the selector cache behavior.

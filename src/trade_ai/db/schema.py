@@ -9,7 +9,7 @@ from trade_ai.model.training.train_lgb.lgb_data_types import LightGBMSelectionRe
 
 from ..model.modelTypes import PREDICTION_MODELS
 
-TRAINING_status = Literal["IN_PROGRESS", "FINISHED"]
+DEFAULT_COLLECTION_NAME = "TRADE_AI_TRAINING"
 
 
 class TRAINING_SESSION_VERSION_DATA_CLASS_TYPE(BaseModel):
@@ -18,14 +18,8 @@ class TRAINING_SESSION_VERSION_DATA_CLASS_TYPE(BaseModel):
     LABEL_SCHEMA_VERSION: int
 
 
-# DES-1 DB Schema
-
-
-class ActiveTrainingSessionVersionSchema(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    ACTIVE_UNIQUE_VERSION: str
-
+TRAINING_status = Literal["IN_PROGRESS", "FINISHED"]
+ACTIVE_TRAINING_SCHEMA_DOC_ID = "ACTIVE_TRAINING_VERSION"
 
 MODEL_family = Literal["gru", "lgb", "ppo"]
 MODEL_training_stage = Literal["selection", "fold-fit", "final-fit"]
@@ -34,6 +28,22 @@ MODEL_training_stage_order: tuple[MODEL_training_stage, ...] = (
     "fold-fit",
     "final-fit",
 )
+SESSION_training_models_order: tuple[PREDICTION_MODELS, ...] = (
+    "long_lgb",
+    "long_gru",
+    "short_lgb",
+    "short_gru",
+    "meta_ensemble",
+)
+
+
+# DES-1 DB Schema
+
+
+class ActiveTrainingVersionSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ACTIVE_UNIQUE_VERSION: str
 
 
 class model_file_N_probabilities(BaseModel):
@@ -74,6 +84,7 @@ class TrainingSessionDataSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):
     UNIQUE_VERSION: str = ""
     active_training_model: PREDICTION_MODELS | None = None
     training_session_status: TRAINING_status = "IN_PROGRESS"
+    models_trained: set[PREDICTION_MODELS] = set()
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     # Held in Python memory only; excluded when dumping the parent doc to Firestore
@@ -85,6 +96,10 @@ class TrainingSessionDataSchema(TRAINING_SESSION_VERSION_DATA_CLASS_TYPE):
     def build_unique_version(self) -> TrainingSessionDataSchema:
         self.UNIQUE_VERSION = generate_unique_version(self)
         return self
+
+
+def get_model_collection(*, version: str):
+    return f"{DEFAULT_COLLECTION_NAME}/{version}/models"
 
 
 def generate_unique_version(

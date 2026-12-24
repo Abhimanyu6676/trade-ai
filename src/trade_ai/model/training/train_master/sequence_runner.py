@@ -6,9 +6,13 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
-from trade_ai.db.main import model_training_data_db, training_session_data_db
-from trade_ai.db.schema import ModelTrainingDataSchema
-from trade_ai.db.store_helper import initiate_n_fetch_store
+from trade_ai.db.firestore_collection_builder import advanceStageWrapper
+from trade_ai.db.schema import (
+    MODEL_training_stage_order,
+    ModelTrainingDataSchema,
+    get_model_collection,
+)
+from trade_ai.db.state_store import initiate_n_fetch_activeSession, trainingStore
 from trade_ai.environmentLoader import load_environment
 from trade_ai.logger import logger
 from trade_ai.model.modelTypes import BASE_MODELS
@@ -34,7 +38,7 @@ FAMILY_PRIORITY: dict[str, int] = {
 
 class TrainerFunc(Protocol):
     def __call__(
-        self, *, model_data: ModelTrainingDataSchema | None = None
+        self,
     ) -> bool: ...
 
 
@@ -53,17 +57,17 @@ def register_trainer(
 
 
 @register_trainer("long_lgb")
-def _run_long_lgb(*, model_data: ModelTrainingDataSchema | None = None) -> bool:
+def _run_long_lgb() -> bool:
     from trade_ai.model.training.long.train_long_lgb import train_long_lgb
 
-    if not train_long_lgb(model_data=model_data):
+    if not train_long_lgb():
         logger.warning("Long LightGBM did not pass its validation gate.")
         return False
     return True
 
 
 @register_trainer("long_gru")
-def _run_long_gru(*, model_data: ModelTrainingDataSchema | None = None) -> bool:
+def _run_long_gru() -> bool:
     from trade_ai.model.training.long.train_long_gru import train_long_gru
 
     train_long_gru(epochs=20)
@@ -71,17 +75,17 @@ def _run_long_gru(*, model_data: ModelTrainingDataSchema | None = None) -> bool:
 
 
 @register_trainer("short_lgb")
-def _run_short_lgb(*, model_data: ModelTrainingDataSchema | None = None) -> bool:
+def _run_short_lgb() -> bool:
     from trade_ai.model.training.short.train_short_lgb import train_short_lgb
 
-    if not train_short_lgb(model_data=model_data):
+    if not train_short_lgb():
         logger.warning("Short LightGBM did not pass its validation gate.")
         return False
     return True
 
 
 @register_trainer("short_gru")
-def _run_short_gru(*, model_data: ModelTrainingDataSchema | None = None) -> bool:
+def _run_short_gru() -> bool:
     from trade_ai.model.training.short.train_short_gru import train_short_gru
 
     train_short_gru(epochs=20)
@@ -127,24 +131,16 @@ class TrainingRunner:
         # Do not invoke the timed downloader stage unless the user requested it.
         if command.download_data:
             self._download_data()
-        # endregion
+            # endregion
 
-        # region[c2] DES: check active training version/data and match versions
-        activeTrainingSessionVersion, activeTrainingSessionData = (
-            initiate_n_fetch_store()
-        )
+            # region[c2] DES: check active training version/data and match versions
 
-        if not activeTrainingSessionVersion or not activeTrainingSessionData:
-            logger.info("Training Data cannot be fetched, fix manually")
-            return False
-
-        self.activeTrainingSessionVersion = activeTrainingSessionVersion
-        self.activeTrainingSessionData = activeTrainingSessionData
+        initiate_n_fetch_activeSession()
 
         base_training_succeeded = True
 
-        if not self.activeTrainingSessionData:
-            logger.error("error while fetching/setting-up training model stage")
+        if not trainingStore.activeSessionDb.data:
+            logger.error("error while fetching/setting-up activeSession")
             return False
         # endregion[c2]
 
@@ -153,18 +149,29 @@ class TrainingRunner:
         # short_succeeded = self._train_direction_group("Short", command.short_models)
         # base_training_succeeded = long_succeeded and short_succeeded
 
-        # region[c3] DES: train base models available in Training command
-        for index, model_name in enumerate(training_session_data_db.stage_order):
+        # region[c3] DES: validate model_data & train base models available in Training command
+        for index, model_name in enumerate(trainingStore.activeSessionDb.stage_order):
             if model_name in command.long_models or model_name in command.short_models:
                 logger.info(
                     f"Model to be trained : {index} - {model_name}. checking model training status"
                 )
                 can_train = False
-                model_data = model_training_data_db.get(
-                    doc_id=f"{activeTrainingSessionVersion.ACTIVE_UNIQUE_VERSION}_{model_name}"
+                model_collection_name = get_model_collection(
+                    version=trainingStore.activeSessionDb.data.UNIQUE_VERSION
                 )
+                model_training_data_db = advanceStageWrapper(
+                    collection_name=model_collection_name,
+                    schema=ModelTrainingDataSchema,
+                    id_field="MODEL_UNIQUE_VERSION",
+                    stage_field="active_stage",
+                    stage_order=MODEL_training_stage_order,
+                )
+                model_data_doc_id = (
+                    f"{trainingStore.activeSessionDb.data.UNIQUE_VERSION}_{model_name}"
+                )
+                model_data = model_training_data_db.get(doc_id=model_data_doc_id)
                 logger.info(
-                    f"model_data == {model_data.model_dump_json(indent=2) if model_data else None}"
+                    f"Model data for {model_collection_name}/{model_data_doc_id} = {model_data.model_dump_json(indent=2) if model_data else None}"
                 )
                 if not model_data:
                     can_train = True
@@ -172,16 +179,16 @@ class TrainingRunner:
                     if resume_training:
                         can_train = True
                     else:
-                        raise RuntimeError(
-                            f"{model_name} training is mid training session, it can be resumed, or else delete the record manually"
-                        )
+                        _tempErr = f"{model_name} model training is {model_data.model_training_status}.\nIt can either be resumed, or else delete the record manually"
+                        logger.error(_tempErr)
+                        raise RuntimeError(_tempErr)
                 else:
-                    logger.info(
-                        f"{model_name} Model training is {model_data.model_training_status}. If you want to start over, manually delete the model_data"
+                    logger.warning(
+                        f"{model_name} model training is {model_data.model_training_status}.\nTo start over either manually delete the record, or increment the version"
                     )
                 if can_train:
                     base_training_succeeded = self._train_base_model(
-                        model_name=model_name, model_data=model_data
+                        model_name=model_name
                     )
             # endregion[c3]
 
@@ -222,7 +229,6 @@ class TrainingRunner:
         *,
         direction_label: str,
         models: Sequence[BASE_MODELS],
-        model_data: ModelTrainingDataSchema | None = None,
     ) -> bool:
         """Run a directional group (Long or Short) ordered as LightGBM then GRU."""
         ordered_models = _order_group_models(models)
@@ -235,24 +241,19 @@ class TrainingRunner:
             ", ".join(ordered_models),
         )
 
-        return self._train_base_models(
-            model_names=ordered_models, model_data=model_data
-        )
+        return self._train_base_models(model_names=ordered_models)
 
     def _train_base_models(
         self,
         *,
         model_names: tuple[BASE_MODELS, ...],
-        model_data: ModelTrainingDataSchema | None = None,
     ) -> bool:
         """Run each selected specialist and retain failures without skipping peers."""
         succeeded = True
 
         # Keep every requested model attempt independent so one failure does not skip others.
         for model_name in model_names:
-            model_succeeded = self._train_base_model(
-                model_name=model_name, model_data=model_data
-            )
+            model_succeeded = self._train_base_model(model_name=model_name)
             succeeded = model_succeeded and succeeded
 
         return succeeded
@@ -263,7 +264,6 @@ class TrainingRunner:
         self,
         *,
         model_name: BASE_MODELS,
-        model_data: ModelTrainingDataSchema | None = None,
     ) -> bool:
         """Train one direction/family specialist and report whether it saved."""
         trainer = MODEL_TRAINERS.get(model_name)
@@ -271,13 +271,13 @@ class TrainingRunner:
         parts = model_name.split("_")
         model_direction, model_family = parts
 
-        logger.info(f"now starting training for {model_direction}-{model_family}")
+        logger.info(f"Now starting training for {model_direction}-{model_family}")
 
         if trainer is None:
             logger.error("No trainer registered for model: %s", model_name)
             return False
 
-        succeeded = trainer(model_data=model_data)
+        succeeded = trainer()
         if succeeded:
             logger.info("Completed training for %s.", model_name)
         return succeeded
@@ -292,6 +292,7 @@ class TrainingRunner:
         trained = train_meta_agent()
         if not trained:
             logger.warning("PPO did not pass its policy-selection baseline.")
+        # TODO: When PPO succeeds, mark the session FINISHED because base and version training are complete.
         return trained
 
 
